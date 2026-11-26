@@ -60,6 +60,10 @@ export class DebugUI {
 
   public updateField(key: string, value: string | number) {
     const element = this.fields.get(key);
+    if (!element) {
+      this.addField(key, value);
+      return;
+    }
     if (element && element.parentElement) {
       element.textContent = String(value);
 

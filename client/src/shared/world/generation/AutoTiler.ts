@@ -154,13 +154,6 @@ const WALL_TILE_RULES: readonly WallTileRule[] = [
     rejected: NW | NE,
   },
 
-  // GID 10: E + W [reject S] (visual variant)
-  {
-    gid: 10,
-    required: E | W,
-    rejected: S,
-  },
-
   // GID 11: E + N [reject S, W]
   {
     gid: 11,
@@ -219,7 +212,7 @@ const WALL_TILE_RULES: readonly WallTileRule[] = [
   {
     gid: tile(44, FLIP_H),
     required: W | E | S | SE,
-    rejected: SW | NE,
+    rejected: SW,
   },
 
   // GID 46: W [reject S, E]; FLIP_H

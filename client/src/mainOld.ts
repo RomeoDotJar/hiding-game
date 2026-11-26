@@ -245,7 +245,7 @@ function initGame(app: Application, net: GameNetwork) {
       for (let i = 0; i < steps; i++) {
         input.data.moveX = getMoveX(selfPlayer.x, cameraContainer.x);
         input.data.moveY = getMoveY(selfPlayer.y, cameraContainer.y);
-        input.data.interact = isInteractKeyPressed();
+        input.data.interact = isInteractKeyPressed(1);
         input.send();
 
         if (input.data.interact) {

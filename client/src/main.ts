@@ -22,7 +22,7 @@ import {
 } from "pixi.js";
 import { connectToGame, GameNetwork } from "./network";
 import { DebugUI } from "./ui/DebugUI.js";
-import { getMoveX, getMoveY, isInteractKeyPressed } from "./input.js";
+import { getMoveX, getMoveY, isInteractKeyPressed, isMenuKeyPressed, isSecondaryKeyPressed } from "./input.js";
 import { Callbacks } from "@colyseus/sdk";
 import { PROXY_URL } from "./shared/constants.js";
 import { Player, WorldInfo } from "./shared/schema/MyRoomState.js";
@@ -41,6 +41,7 @@ import {
 } from "./shared/simulation/components.js";
 import { CRTFilter, RGBSplitFilter } from "pixi-filters";
 import gsap from "gsap";
+import { ButtonState } from "./shared/input/MoveInput.js";
 
 const debugUI = new DebugUI();
 
@@ -379,20 +380,6 @@ async function initGame(app: Application, net: GameNetwork) {
   setInterval(updateUptime, 15000);
   updateUptime();
 
-  let mouseX: number;
-  let mouseY: number;
-  const mouseRay = new Graphics();
-  debugContainer.addChild(mouseRay);
-
-  document.addEventListener(
-    "mousemove",
-    (ev: MouseEvent) => {
-      mouseX = ev.pageX;
-      mouseY = ev.pageY;
-    },
-    false,
-  );
-
   // WAIT for the map to load AND the SimulationEngine world to be created.
   const loadedMapData = await loadMapData(worldInfo);
   currentWorldMap = loadedMapData.worldMap!;
@@ -434,7 +421,11 @@ async function initGame(app: Application, net: GameNetwork) {
         input.data.moveX = moveX;
         input.data.moveY = moveY;
         input.data.interact = isInteractKeyPressed();
+        input.data.secondary = isSecondaryKeyPressed();
+        input.data.menu = isMenuKeyPressed();
         input.send();
+
+        debugUI.updateField("ZXC",input.data.interact+""+input.data.secondary+input.data.menu);
 
         // Feed input directly into the ECS entity
         clientEngine.setPlayerInput(
@@ -544,40 +535,6 @@ async function initGame(app: Application, net: GameNetwork) {
 
       fogSprite.x = localTransform.x * TILEMAP_UPSCALE - 64;
       fogSprite.y = localTransform.y * TILEMAP_UPSCALE - 64;
-
-      // MOUSE RAY
-      if (
-        currentWorldMap === undefined ||
-        mouseX === undefined ||
-        mouseY === undefined
-      )
-        return;
-
-      const worldMouseX = mouseX - cameraContainer.x;
-      const worldMouseY = mouseY - cameraContainer.y;
-
-      let ray = currentWorldMap.raycast(
-        localTransform.x,
-        localTransform.y,
-        worldMouseX / TILEMAP_UPSCALE,
-        worldMouseY / TILEMAP_UPSCALE,
-      );
-
-      if (ray === null) {
-        ray = { x: worldMouseX, y: worldMouseY };
-      } else {
-        ray.x *= TILEMAP_UPSCALE;
-        ray.y *= TILEMAP_UPSCALE;
-      }
-
-      mouseRay
-        .clear()
-        .moveTo(
-          localTransform.x * TILEMAP_UPSCALE,
-          localTransform.y * TILEMAP_UPSCALE,
-        )
-        .lineTo(ray.x, ray.y)
-        .stroke({ width: 2, color: 0x00ff00 });
     }
   });
 }
@@ -896,7 +853,7 @@ const FLIP_D = 0x20000000;
   const app = new Application();
 
   await app.init({ background: "#1099bb", resizeTo: window });
-  
+
   fogTexture = await Assets.load<Texture>(
     "assets/sprites/vfx/bg/eyesbg_noise.png",
   );

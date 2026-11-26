@@ -220,7 +220,7 @@ const WALL_TILE_RULES: readonly WallTileRule[] = [
   {
     gid: tile(44, FLIP_H),
     required: W | E | S | SE,
-    rejected: SW | NE,
+    rejected: SW,
   },
 
   // GID 46: W [reject S, E]; FLIP_H

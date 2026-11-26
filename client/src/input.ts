@@ -1,3 +1,5 @@
+import { ButtonState } from "./shared/input/MoveInput";
+
 const TOUCH_FREE_SPACE = 30;
 const keys: Record<string, boolean> = {};
 
@@ -38,14 +40,10 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
   }
   keys[e.code] = true;
-
-  touchX = -1;
-  touchY = -1;
 });
-
 window.addEventListener("keyup", (e) => {
   keys[e.code] = false;
-});
+})
 
 // 1. Get X movement (-1, 0, or 1)
 export function getMoveX(spriteX?: number, mapX?: number): -1 | 0 | 1 {
@@ -93,7 +91,38 @@ export function getMoveY(spriteY?: number, mapY?: number): -1 | 0 | 1 {
   return y;
 }
 
-// 3. Check for Interact key (E or Spacebar)
-export function isInteractKeyPressed(): boolean {
-  return keys["KeyE"] || keys["Space"];
+let interactTicks = 0;
+export function isInteractKeyPressed(delta: number = 1): ButtonState {
+  const isIt = keys["KeyE"] || keys["KeyZ"] || keys["KeyK"] || keys["Space"];
+  
+  if (isIt)
+    interactTicks += delta;
+  else if (delta > 0)
+    interactTicks = 0;
+
+  return interactTicks === 0 ? ButtonState.UP : interactTicks === 1 ? ButtonState.DOWN : ButtonState.HELD;
+}
+
+let secondaryTicks = 0;
+export function isSecondaryKeyPressed(delta: number = 1): ButtonState {
+  const isIt = keys["KeyX"] || keys["KeyL"] || keys["LeftShift"];
+  
+  if (isIt)
+    secondaryTicks += delta;
+  else if (delta > 0)
+    secondaryTicks = 0;
+
+  return secondaryTicks === 0 ? ButtonState.UP : secondaryTicks === 1 ? ButtonState.DOWN : ButtonState.HELD;
+}
+
+let menuTicks = 0;
+export function isMenuKeyPressed(delta: number = 1): ButtonState {
+  const isIt = keys["KeyC"] || keys["KeyO"] || keys["LeftControl"];
+  
+  if (isIt)
+    menuTicks += delta;
+  else if (delta > 0)
+    menuTicks = 0;
+
+  return menuTicks === 0 ? ButtonState.UP : menuTicks === 1 ? ButtonState.DOWN : ButtonState.HELD;
 }
