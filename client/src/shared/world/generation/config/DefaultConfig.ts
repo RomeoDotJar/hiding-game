@@ -19,8 +19,8 @@ export const DEFAULT_MAP_GENERATION_CONFIG: MapGenerationConfig = {
 
   connectivity: {
     extraConnectionChance: 0.125,
-    deadEndChance: 0.5,
-    maxDeadEnds: 2,
+    deadEndChance: 0.0,
+    maxDeadEnds: 0,
 
     corridorWidth: 4,
     minRoomSpacing: 2,

@@ -26,5 +26,5 @@
     "test",
     "loadtest",
     "vite.config.ts"
-, "../shared/schema"  ]
+, "../shared/schema", "../client/src/mobile"  ]
 }

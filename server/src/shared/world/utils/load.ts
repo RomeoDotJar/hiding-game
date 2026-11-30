@@ -30,22 +30,25 @@ export async function loadMapData(
 
     return { worldMap: hubWorld, gameplayObjects };
   } else if (worldInfo.type === "GameBoard") {
-
     if (worldInfo.mapData && worldInfo.mapData.worldMap) {
       return worldInfo.mapData;
     }
 
-    const roomRng = new PRNG(worldInfo.seed);
+    const roomRng = new PRNG(worldInfo.mapSeed);
     const config = createMapGenerationConfig();
-    const { rooms, dynamicConfig } = generateRoomsDynamicSize(config, worldInfo.seed);
-    
-    const connectivity = new ConnectivityGenerator(dynamicConfig, roomRng).generate(
-      rooms,
+    const { rooms, dynamicConfig } = generateRoomsDynamicSize(
+      config,
+      worldInfo.mapSeed,
     );
-    const placement = new GameplayPlacementGenerator(dynamicConfig, roomRng).generate(
-      rooms,
-      connectivity.connections,
-    );
+
+    const connectivity = new ConnectivityGenerator(
+      dynamicConfig,
+      roomRng,
+    ).generate(rooms);
+    const placement = new GameplayPlacementGenerator(
+      dynamicConfig,
+      roomRng,
+    ).generate(rooms, connectivity.connections);
     const assembler = new TilemapAssembler(dynamicConfig, roomRng);
 
     const tiledMap = assembler.assemble({
@@ -56,9 +59,13 @@ export async function loadMapData(
 
     const gbWorld = new WorldMap(tiledMap);
 
-    return { worldMap: gbWorld, gameplayObjects: placement.objects, generatedRooms: placement.rooms };
+    return {
+      worldMap: gbWorld,
+      gameplayObjects: placement.objects,
+      generatedRooms: placement.rooms,
+    };
   } else if (worldInfo.type === "GameBoardDeprecated") {
-    const mapData: TiledMap = generateGameBoard(worldInfo.seed);
+    const mapData: TiledMap = generateGameBoard(worldInfo.mapSeed);
 
     const gbWorld = new WorldMap(mapData);
     const gameplayObjects = parseTiledObjects(mapData);

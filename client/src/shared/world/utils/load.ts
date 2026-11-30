@@ -34,11 +34,11 @@ export async function loadMapData(
       return worldInfo.mapData;
     }
 
-    const roomRng = new PRNG(worldInfo.seed);
+    const roomRng = new PRNG(worldInfo.mapSeed);
     const config = createMapGenerationConfig();
     const { rooms, dynamicConfig } = generateRoomsDynamicSize(
       config,
-      worldInfo.seed,
+      worldInfo.mapSeed,
     );
 
     const connectivity = new ConnectivityGenerator(
@@ -65,7 +65,7 @@ export async function loadMapData(
       generatedRooms: placement.rooms,
     };
   } else if (worldInfo.type === "GameBoardDeprecated") {
-    const mapData: TiledMap = generateGameBoard(worldInfo.seed);
+    const mapData: TiledMap = generateGameBoard(worldInfo.mapSeed);
 
     const gbWorld = new WorldMap(mapData);
     const gameplayObjects = parseTiledObjects(mapData);

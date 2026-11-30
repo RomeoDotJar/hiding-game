@@ -16,14 +16,22 @@ import {
   SightComponent,
   AttributeComponent,
   BulletComponent,
+  RandomComponent,
 } from "./components.js";
 import { TILE_HEIGHT, TILE_WIDTH } from "../world/MapGeometry.js";
 import { GeneratedGameplayObject as GameplayObject } from "../world/generation/types/GameplayTypes.js";
 import { MovementSystem } from "./systems/MovementSystem.js";
 import {
-  CollisionLayer,
+  DEFAULT_BULLET_COLLISIONS,
   DEFAULT_PLAYER_COLLISIONS,
 } from "./collisionLayers.js";
+import { Bullet } from "./entities/Bullet.js";
+import { IBulletBehavior } from "./entities/bullets/IBulletBehavior.js";
+import { PRNG } from "../PRNG.js";
+import { ChargeDashSystem } from "./systems/monster/chomper/ChargeDashSystem.js";
+import { TickMovementSystem } from "./systems/monster/chomper/TickMovementSystem.js";
+import { IEntitySystem } from "./systems/IEntitySystem.js";
+import { MonsterAISystem } from "./systems/MonsterAISystem.js";
 
 // Renamed to SimWorld to avoid clashing with ESEngine's World class
 export interface SimWorld {
@@ -55,6 +63,10 @@ export class SimulationEngine {
     const scene = new Scene();
     const movementSystem = new MovementSystem(worldMap);
     scene.addSystem(movementSystem);
+    scene.addSystem(new MonsterAISystem(worldId));
+
+    scene.addSystem(new TickMovementSystem(worldMap));
+    scene.addSystem(new ChargeDashSystem());
 
     // 4. Register the scene with the engine World
     engineWorld.createScene("main", scene);
@@ -143,10 +155,28 @@ export class SimulationEngine {
   /**
    * Generic method to create ANY entity in a specific world.
    */
-  public createEntity(worldId: string, name: string = "Entity"): Entity {
+  public spawnCount = 0;
+  public createEntity(
+    worldId: string,
+    name: string = "Entity",
+  ): Entity | undefined {
+    this.spawnCount++;
     const world = this.worlds.get(worldId);
 
-    return world!.scene.createEntity(name);
+    if (!world) return;
+
+    const e = world.scene.createEntity(name);
+    console.log(
+      e.name,
+      PRNG.hashString((this.getWorld(worldId)?.id ?? "") + e.name),
+    );
+    e.addComponent(
+      new RandomComponent(
+        new PRNG(PRNG.hashString((this.getWorld(worldId)?.id ?? "") + e.name)),
+      ),
+    );
+
+    return e;
   }
 
   public createPlayerEntity(
@@ -154,13 +184,16 @@ export class SimulationEngine {
     name: string,
     x: number,
     y: number,
-  ): Entity {
+  ): Entity | undefined {
     const world = this.worlds.get(worldId);
 
     const e = this.createEntity(worldId, "Player_" + name);
+    if (!e) return;
     e.addComponent(new TransformComponent(x, y));
     e.addComponent(new VelocityComponent(0, 0));
-    e.addComponent(new ColliderComponent(2, DEFAULT_PLAYER_COLLISIONS));
+    e.addComponent(
+      new ColliderComponent(2, DEFAULT_PLAYER_COLLISIONS, true, true),
+    );
     e.addComponent(new PlayerComponent());
     e.addComponent(new SightComponent(120, 360, 0));
 
@@ -181,17 +214,20 @@ export class SimulationEngine {
   public createBulletEntity(
     worldId: string,
     name: string = "Unnamed",
-    x: number,
-    y: number,
-    vx: number,
-    vy: number,
-  ): Entity {
+    behavior: IBulletBehavior,
+    seed: number,
+  ): Bullet | undefined {
     const e = this.createEntity(worldId, "Bullet_" + name);
-    e.addComponent(new TransformComponent(x, y));
-    e.addComponent(new VelocityComponent(vx, vy));
-    e.addComponent(new ColliderComponent(1, CollisionLayer.Bullet));
-    e.addComponent(new BulletComponent()); // true = destroyOnWall
-    e.addComponent(new AttributeComponent({ damage: 10 }));
+
+    if (!e) return;
+    e.addComponent(new ColliderComponent(2, DEFAULT_BULLET_COLLISIONS));
+    e.addComponent(new BulletComponent(behavior)); // true = destroyOnWall
+    e.addComponent(new AttributeComponent({ damage: 10, speed: 80 }));
+
+    const rng = new PRNG(PRNG.hashString(e.name) ^ seed);
+    console.log(e.name, PRNG.hashString(e.name) ^ seed);
+    behavior.init(e, rng);
+
     return e;
   }
 
@@ -248,7 +284,9 @@ export class SimulationEngine {
   public tick(dt: number) {
     // 6. Pass deltaTime to custom systems that need it
     for (const world of this.worlds.values()) {
-      world.movementSystem.setDeltaTime(dt);
+      for (const system of world.scene.systems as unknown as IEntitySystem[]) {
+        system.setDeltaTime?.(dt);
+      }
     }
 
     // 7. Update the WorldManager instead of Core.setScene/Core.update
@@ -267,14 +305,14 @@ export function resolveAxisCollision(
   otherPos: number,
   radius: number,
   isXAxis: boolean,
-): number {
+): { coord: number; collided: boolean } {
   const checkCollision = (pos: number) =>
     isXAxis
       ? worldMap.checkCircleCollision(pos, otherPos, radius)
       : worldMap.checkCircleCollision(otherPos, pos, radius);
 
-  if (!checkCollision(endPos)) return endPos;
-  if (checkCollision(startPos)) return endPos; // Escape if somehow stuck
+  if (!checkCollision(endPos)) return { coord: endPos, collided: false };
+  if (checkCollision(startPos)) return { coord: endPos, collided: false }; // Escape if somehow stuck
 
   let valid = startPos;
   let invalid = endPos;
@@ -287,5 +325,5 @@ export function resolveAxisCollision(
       valid = mid;
     }
   }
-  return valid;
+  return { coord: valid, collided: true };
 }

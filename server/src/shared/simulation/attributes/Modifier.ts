@@ -1,6 +1,6 @@
 export enum ApplyMethod {
-    ADDITION = 0,
-    MULTIPLICATION = 1,
+  ADDITION = 0,
+  MULTIPLICATION = 1,
 }
 
 export class Modifier {
@@ -14,12 +14,12 @@ export class Modifier {
 
   public apply(initial: number) {
     switch (this.applyMethod) {
-        case ApplyMethod.ADDITION:
-            return initial+this.value;
-        case ApplyMethod.MULTIPLICATION:
-            return initial*this.value;
-        default:
-            return initial;
+      case ApplyMethod.ADDITION:
+        return initial + this.value;
+      case ApplyMethod.MULTIPLICATION:
+        return initial * this.value;
+      default:
+        return initial;
     }
   }
 }

@@ -1,9 +1,29 @@
 export class PRNG {
+  private seed: number;
   private a: number;
 
   constructor(seed: number) {
     // Ensure the seed is an integer
     this.a = seed | 0;
+    this.seed = seed | 0;
+  }
+
+  public static hashString(s: string): number {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h;
+  }
+
+  public getSeed(): number {
+    return this.seed;
+  }
+
+  public setSeed(seed: number) {
+    this.a = seed;
+    this.seed = seed;
   }
 
   /**

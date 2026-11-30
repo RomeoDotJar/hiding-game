@@ -1,8 +1,5 @@
 import { Entity, EntitySystem, Matcher } from "@esengine/ecs-framework";
-import {
-  StatusEffectComponent,
-  AttributeComponent,
-} from "../components.js";
+import { StatusEffectComponent, AttributeComponent } from "../components.js";
 
 export class StatusEffectSystem extends EntitySystem {
   public dt: number = 0;
@@ -18,7 +15,7 @@ export class StatusEffectSystem extends EntitySystem {
 
       for (const [name, effect] of statusComp.effects) {
         effect.tick(attrComp, this.dt);
-        
+
         if (effect.duration <= 0) {
           effect.expire(attrComp);
           statusComp.effects.delete(name);

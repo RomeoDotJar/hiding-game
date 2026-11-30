@@ -5,9 +5,8 @@ import { GeneratedRoom } from "../types/RoomTypes.js";
 
 export function generateRoomsDynamicSize(
   baseConfig: MapGenerationConfig,
-  seed: number
+  seed: number,
 ): { rooms: GeneratedRoom[]; dynamicConfig: MapGenerationConfig } {
-  
   // 1. Start with a tiny map to force rooms to pack tightly.
   let testWidth = 30;
   let testHeight = 30;
@@ -18,27 +17,31 @@ export function generateRoomsDynamicSize(
   while (!success) {
     const testConfig = { ...baseConfig, width: testWidth, height: testHeight };
     // Use a fresh PRNG so the room types/dimensions remain deterministic across attempts
-    const rng = new PRNG(seed); 
-    
+    const rng = new PRNG(seed);
+
     try {
       rooms = new RoomGenerator(testConfig, rng).generate();
       success = true;
-    } catch (e) {
+    } catch {
       // Expansion step: grow by ~1.5x and try again
       testWidth = Math.floor(testWidth * 1.5);
       testHeight = Math.floor(testHeight * 1.5);
-      
+
       // Safety limit to prevent infinite loops
       if (testWidth > 200 || testHeight > 200) {
-        throw new Error("Map Generation failed: Could not fit all rooms even on a 200x200 map.");
+        throw new Error(
+          "Map Generation failed: Could not fit all rooms even on a 200x200 map.",
+        );
       }
     }
   }
 
   // 3. Calculate the exact bounding box of the generated rooms
-  let minX = Infinity, minY = Infinity;
-  let maxX = -Infinity, maxY = -Infinity;
-  
+  let minX = Infinity,
+    minY = Infinity;
+  let maxX = -Infinity,
+    maxY = -Infinity;
+
   for (const room of rooms) {
     for (const p of room.footprint) {
       if (p.x < minX) minX = p.x;
@@ -52,9 +55,9 @@ export function generateRoomsDynamicSize(
   const margin = 1; // Leave 1 tile for the outer boundary walls
   const shiftX = margin - minX;
   const shiftY = margin - minY;
-  
-  const finalWidth = (maxX - minX + 1) + margin * 2;
-  const finalHeight = (maxY - minY + 1) + margin * 2;
+
+  const finalWidth = maxX - minX + 1 + margin * 2;
+  const finalHeight = maxY - minY + 1 + margin * 2;
 
   // 5. Shift the rooms to their new coordinates
   for (const room of rooms) {

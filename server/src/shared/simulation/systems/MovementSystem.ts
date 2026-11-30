@@ -4,12 +4,15 @@ import {
   VelocityComponent,
   ColliderComponent,
   PlayerComponent,
+  SightComponent,
 } from "../components.js";
 import { WorldMap } from "../../world/WorldMap.js";
 import { resolveAxisCollision } from "../SimulationEngine.js";
 import { CollisionLayer } from "../collisionLayers.js";
+import { ChargeDashComponent } from "../entities/monsters/chomper/components.js";
+import { IEntitySystem } from "./IEntitySystem.js";
 
-export class MovementSystem extends EntitySystem {
+export class MovementSystem extends EntitySystem implements IEntitySystem {
   private worldMap: WorldMap;
   public dt: number = 1;
 
@@ -31,8 +34,6 @@ export class MovementSystem extends EntitySystem {
       const velocity = entity.getComponent(VelocityComponent)!;
       const collider = entity.getComponent(ColliderComponent)!;
 
-      const player = entity.getComponent(PlayerComponent);
-
       // Note: The 'dt' is stored in the system or passed via a static context.
       // For simplicity, we'll use a static delta time on the scene, or update it manually.
       // We'll define a custom property for dt that we set before processing.
@@ -42,9 +43,22 @@ export class MovementSystem extends EntitySystem {
       const nextX = transform.x + velocity.vx * dt;
       const nextY = transform.y + velocity.vy * dt;
 
-      if (collider.canCollide && collider.layer&CollisionLayer.Wall && this.worldMap) {
+      if (velocity.lengthSqr()>0) {
+        const sight = entity.getComponent(SightComponent);
+        if (sight) {
+          sight.direction = Math.atan2(velocity.vy, velocity.vx);
+        }
+      }
+
+      if (
+        collider.canCollide &&
+        collider.layer & CollisionLayer.Wall &&
+        this.worldMap
+      ) {
+        let collided = false;
+
         // 1. Resolve X-axis movement
-        transform.x = resolveAxisCollision(
+        const resultX = resolveAxisCollision(
           this.worldMap,
           transform.x,
           nextX,
@@ -52,9 +66,11 @@ export class MovementSystem extends EntitySystem {
           collider.radius,
           true,
         );
+        transform.x = resultX.coord;
+        collided = collided || resultX.collided;
 
         // 2. Resolve Y-axis movement (using the newly resolved X position)
-        transform.y = resolveAxisCollision(
+        const resultY = resolveAxisCollision(
           this.worldMap,
           transform.y,
           nextY,
@@ -62,6 +78,20 @@ export class MovementSystem extends EntitySystem {
           collider.radius,
           false,
         );
+        transform.y = resultY.coord;
+        collided = collided || resultY.collided;
+        
+        const dash = entity.getComponent(ChargeDashComponent);
+        if (dash) {
+          if (dash.state === "DASHING") {
+            if (resultX.collided) {
+              dash.dashDirection.x *= -1;
+            }
+            if (resultY.collided) {
+              dash.dashDirection.y *= -1;
+            }
+          }
+        }
       } else {
         // Fallback if no map is loaded yet
         transform.x = nextX;

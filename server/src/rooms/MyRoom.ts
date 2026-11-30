@@ -1,15 +1,18 @@
 import { Room, Client, CloseCode, type StepContext, Delayed } from "colyseus";
-import { Player, MyRoomState, WorldInfo, GamePhase, InteractableState, ClosetState } from "../shared/schema/MyRoomState.js";
+import { Player, MyRoomState, WorldInfo, GamePhase, InteractableState, ClosetState, ChomperState } from "../shared/schema/MyRoomState.js";
 import { MoveInput } from "../shared/input/MoveInput.js";
 import { TICK_RATE } from "../shared/constants.js";
 import { WorldMap } from "../shared/world/WorldMap.js";
 import { TiledMap, TiledObject } from "../shared/world/TiledMap.js";
 import fs from 'fs';
 import { SimulationEngine } from "../shared/simulation/SimulationEngine.js";
-import { generateGameBoard } from "../shared/world/generateTest.js";
-import { TransformComponent, VelocityComponent } from "../shared/simulation/components.js";
+import { MonsterComponent, SightComponent, TransformComponent, VelocityComponent } from "../shared/simulation/components.js";
 import { LoadedMapData, loadMapData } from "../shared/world/utils/load.js";
 import { loadGameplayObjectsToWorldInfo } from "../systems/DataToWorldInfo.js";
+import type { BulletSpawnConfig } from "../shared/simulation/entities/config/BulletSpawnConfig.js";
+import { Entity } from "@esengine/ecs-framework";
+import { createChomperMonster } from "../shared/simulation/entities/monsters/chomper/factory.js";
+import { ChargeDashComponent } from "../shared/simulation/entities/monsters/chomper/components.js";
 
 export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
   private simEngine!: SimulationEngine;
@@ -32,8 +35,10 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     this.patchRate = 16;
 
     // Initialize Simulation Engine
+    console.log("Initializing simulation");
     this.simEngine = new SimulationEngine();
 
+    console.log("Creating hub");
     // TILEMAP INIT
     let mapPath = "assets/hub.tmj";
     let mapData: TiledMap = JSON.parse(fs.readFileSync(mapPath, 'utf-8'));
@@ -52,6 +57,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
 
     this.setFixedTimestep((ctx) => this.step(ctx), TICK_RATE);
 
+    console.log("Initiating messages");
     this.onMessage("pong_response", (client, message: { timestamp: number }) => {
       const rtt = Date.now() - message.timestamp;
       const player = this.state.players.get(client.sessionId);
@@ -153,8 +159,49 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
         this.broadcast("tag_success", { tagger: client.sessionId });
       }
     });
+    
+    console.log("Game flow started");
+    this.setPhase(GamePhase.Intermission, 5);
+    this.generateGameBoard();
 
-    this.setPhase(GamePhase.Intermission, 2);
+    // TODO : REMOVE LATER, THIS HERE IS JUST A SIMPLE BULLET TEST
+    console.log("Starting bullet spawner");
+    let bulletCount = 0;
+    this.clock.setInterval(() => {
+      let i = 0;
+      let target: Entity;
+      let playerCount = 0;
+      const players: Entity[] = [];
+      this.state.players.forEach((player: Player) => {
+        const world = this.state.worlds.get(player.worldId);
+        if (world.type!=="GameBoard") {
+          return;
+        }
+        const playerEntity = this.simEngine.getWorld(player.worldId).playerEntities.get(player.sessionId);
+        if (!playerEntity)
+          return;
+        players.push(playerEntity);
+        playerCount++;
+        i++;
+      });
+      if (playerCount <= 0) {
+        return;
+      }
+      target = players.at(Math.floor(Math.random()*playerCount));
+      if (!target) {
+        return;
+      }
+      bulletCount++;
+
+      // Broadcast the spawn event to all clients
+      const createdAt = Date.now();
+      const bulletSpawnConfig: BulletSpawnConfig = {
+        target,
+        entityId: bulletCount,
+        createdAt
+      }
+      this.broadcast("spawnBullet", bulletSpawnConfig);
+    }, 2000);
   }
 
   private setPhase(newPhase: GamePhase, durationSeconds: number) {
@@ -168,6 +215,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       this.startRound();
     } else if (newPhase === GamePhase.Intermission) {
       this.returnToHub();
+      this.clock.setTimeout(this.generateGameBoard, durationSeconds-5, this);
     }
   }
 
@@ -184,7 +232,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     let { x: spawnX, y: spawnY } = this.getSpawnPoint(targetWorldId);
 
     // 1. Add to Colyseus Schema
-    const newPlayer = new Player({ x: spawnX, y: spawnY });
+    const newPlayer = new Player({ x: spawnX, y: spawnY, sessionId: client.sessionId });
     newPlayer.worldId = targetWorldId;
     this.state.players.set(client.sessionId, newPlayer);
 
@@ -218,7 +266,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       //console.log(this.state.phase,this.state.phaseTimer);
 
       if (this.state.phase === GamePhase.Playing) {
-        const playerInRound = this.state.players.entries().filter((data: [string, Player], index: number) => {
+        const playerInRound = this.state.players.entries().filter((data: [string, Player]) => {
           const player = data[1];
           const world: WorldInfo = this.state.worlds.get(player.worldId);
 
@@ -276,38 +324,91 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
         player.vy = vel.vy;
       }
     }
+
+    for (const [worldId, worldInfo] of this.state.worlds) {
+      const world = this.simEngine.getWorld(worldId);
+      if (!world) continue;
+
+      worldInfo.interactables.forEach((state, entityId) => {
+        const entity = world.entities.get(entityId);
+        if (!entity) return;
+
+        if (state.type === "Chomper") {
+          const mState = state as ChomperState;
+          
+          const sight = entity.getComponent(SightComponent);
+          const ai = entity.getComponent(MonsterComponent);
+          const dash = entity.getComponent(ChargeDashComponent);
+
+          if (sight) mState.direction = sight.direction;
+          if (ai) mState.aiState = ai.state;
+          if (dash) mState.dashState = dash.state;
+        }
+
+        const transform = entity.getComponent(TransformComponent);
+
+        if (transform) {
+          state.x = transform.x;
+          state.y = transform.y;
+        }
+      });
+    }
   }
 
-  startRound() {
-    if (this.gameBoardId) return; // Prevent multiple concurrent boards
+  generateGameBoard(room?: MyRoom) {
+    if ((room ?? this).gameBoardId) return; // Prevent multiple concurrent boards
 
     console.log("Generating Game Board!");
     const seed = Math.floor(Math.random() * 1000000);
-    this.gameBoardId = `Game_${seed}`;
+    const bulletSeed = Math.floor(Math.random() * 1000000);
+    (room ?? this).gameBoardId = `Game_${seed}`;
 
     const info = new WorldInfo();
     info.type = "GameBoard";
-    info.seed = seed;
+    info.mapSeed = seed;
+    info.bulletSeed = bulletSeed;
     //this.state.worlds.set(this.gameBoardId, info);
 
     loadMapData(info).then((loadedMapData: LoadedMapData) => {
-      const gbWorld = loadedMapData.worldMap;
-      const gameplayObjects = loadedMapData.gameplayObjects;
-
       info.mapData = loadedMapData;
-      this.state.worlds.set(this.gameBoardId, info);
-
-      this.simEngine.createWorld(this.gameBoardId, gbWorld);
-      this.simEngine.spawnGameplayObjects(this.gameBoardId, gameplayObjects);
-
-      loadGameplayObjectsToWorldInfo(gameplayObjects, info);
-
-      // Move all players into the new world
-      for (const [sessionId, player] of this.state.players) {
-        let spawnPoint = this.getSpawnPoint(this.gameBoardId);
-        this.movePlayerToWorld(sessionId, player, this.gameBoardId, spawnPoint.x, spawnPoint.y);
-      }
+      (room ?? this).state.worlds.set((room ?? this).gameBoardId, info);
     });
+  }
+
+  async startRound() {
+    while (!this.state.worlds.get(this.gameBoardId)) {
+      await this.clock.duration(1000);
+    }
+    const info = this.state.worlds.get(this.gameBoardId);
+    while (!info.mapData) {
+      await this.clock.duration(1000);
+    }
+    const gbWorld = info.mapData.worldMap;
+    const gameplayObjects = info.mapData.gameplayObjects;
+
+    const simWorld = this.simEngine.createWorld(this.gameBoardId, gbWorld);
+    this.simEngine.spawnGameplayObjects(this.gameBoardId, gameplayObjects);
+
+    loadGameplayObjectsToWorldInfo(gameplayObjects, info);
+
+    // Move all players into the new world
+    let spawnPoint = this.getSpawnPoint(this.gameBoardId);
+    for (const [sessionId, player] of this.state.players) {
+      this.movePlayerToWorld(sessionId, player, this.gameBoardId, spawnPoint.x, spawnPoint.y);
+    }
+    
+    let spawnPointMonster = this.getSpawnPoint(this.gameBoardId, "MONSTER");
+    const monsterEntity = createChomperMonster(this.simEngine, this.gameBoardId, spawnPointMonster.x, spawnPointMonster.y);
+    const monsterId = monsterEntity.id.toString();
+
+    const mState = new ChomperState();
+    mState.id = monsterId;
+    mState.x = spawnPointMonster.x;
+    mState.y = spawnPointMonster.y;
+    
+    info.interactables.set(monsterId, mState);
+    
+    simWorld.entities.set(monsterId, monsterEntity);
   }
 
   returnToHub() {
@@ -329,30 +430,30 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
   }
 
   private movePlayerToWorld(sessionId: string, player: Player, targetWorldId: string, spawnX: number, spawnY: number) {
-    // 1. Remove from old world
     this.simEngine.removePlayer(player.worldId, sessionId);
     const targetWorldInfo = this.state.worlds.get(targetWorldId);
 
-    // 2. Update schema
     player.worldId = targetWorldId;
     player.x = spawnX;
     player.y = spawnY;
     player.vx = 0;
     player.vy = 0;
 
-    console.log(targetWorldInfo, targetWorldId);
-
     this.clients.get(sessionId)?.send("moveToWorld", { worldInfo: targetWorldInfo, worldId: targetWorldId });
 
-    // 3. Spawn in the new world
     this.simEngine.createPlayerEntity(targetWorldId, sessionId, spawnX, spawnY);
   }
 
-  private getSpawnPoint(worldId: string): { x: number, y: number } {
+  private getSpawnPoint(worldId: string, affiliation: string = "PLAYER"): { x: number, y: number } {
     const world = this.simEngine.getWorld(worldId);
     if (!world || !world.worldMap) return { x: 500, y: 500 };
 
-    let spawnArea = world.worldMap.findObject((val: TiledObject) => val.type == 'SpawnArea');
+    if (affiliation)
+      affiliation = affiliation.toUpperCase();
+
+    let spawnArea = world.worldMap.findObject((val: TiledObject) => val.type == 'SpawnArea' && (
+      !affiliation || !val.properties || val.properties.find((prop) => prop.name==="faction" && prop.value===affiliation)
+    ));
 
     if (spawnArea) {
       return { x: spawnArea.x + spawnArea.width / 2, y: spawnArea.y + spawnArea.height / 2 };

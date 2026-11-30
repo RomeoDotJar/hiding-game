@@ -4,7 +4,7 @@ export interface IStatusEffect {
   name: string;
   duration: number;
   potency: number;
-  
+
   // Runs when the effect is added or potency changes
   inflict(attrs: AttributeComponent, potency: number): void;
   // Runs every tick

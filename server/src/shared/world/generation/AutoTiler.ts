@@ -1,4 +1,3 @@
-
 import type { TiledMap, TiledLayer } from "../TiledMap.js";
 
 /**
@@ -155,13 +154,6 @@ const WALL_TILE_RULES: readonly WallTileRule[] = [
     rejected: NW | NE,
   },
 
-  // GID 10: E + W [reject S] (visual variant)
-  {
-    gid: 10,
-    required: E | W,
-    rejected: S,
-  },
-
   // GID 11: E + N [reject S, W]
   {
     gid: 11,
@@ -302,15 +294,10 @@ function getRuleSpecificity(rule: WallTileRule): number {
 /**
  * Checks whether a connectivity mask satisfies a rule.
  */
-function matchesRule(
-  mask: number,
-  rule: WallTileRule,
-): boolean {
-  const hasAllRequired =
-    (mask & rule.required) === rule.required;
+function matchesRule(mask: number, rule: WallTileRule): boolean {
+  const hasAllRequired = (mask & rule.required) === rule.required;
 
-  const hasNoRejected =
-    (mask & rule.rejected) === 0;
+  const hasNoRejected = (mask & rule.rejected) === 0;
 
   return hasAllRequired && hasNoRejected;
 }
@@ -333,26 +320,26 @@ function createWallTileLookup(): Readonly<Record<number, number>> {
   const expandedRules: WallTileRule[] = [];
 
   for (const rule of WALL_TILE_RULES) {
-  const hasHorizontalFlip = (rule.gid & FLIP_H) !== 0;
+    const hasHorizontalFlip = (rule.gid & FLIP_H) !== 0;
 
-  if (!hasHorizontalFlip) {
-    expandedRules.push(rule);
-    continue;
+    if (!hasHorizontalFlip) {
+      expandedRules.push(rule);
+      continue;
+    }
+
+    // Original connectivity: remove the horizontal flip.
+    expandedRules.push({
+      ...rule,
+      gid: (rule.gid ^ FLIP_H) >>> 0,
+    });
+
+    // Mirrored connectivity: apply the horizontal flip.
+    expandedRules.push({
+      gid: rule.gid >>> 0,
+      required: flipHorizontalMask(rule.required),
+      rejected: flipHorizontalMask(rule.rejected),
+    });
   }
-
-  // Original connectivity: remove the horizontal flip.
-  expandedRules.push({
-    ...rule,
-    gid: (rule.gid ^ FLIP_H) >>> 0,
-  });
-
-  // Mirrored connectivity: apply the horizontal flip.
-  expandedRules.push({
-    gid: rule.gid >>> 0,
-    required: flipHorizontalMask(rule.required),
-    rejected: flipHorizontalMask(rule.rejected),
-  });
-}
 
   const lookup: Record<number, number> = {};
 
@@ -452,9 +439,7 @@ export function autoTileWalls(
     width <= 0 ||
     height <= 0
   ) {
-    throw new Error(
-      "AutoTiler: Map dimensions must be positive integers.",
-    );
+    throw new Error("AutoTiler: Map dimensions must be positive integers.");
   }
 
   const expectedLength = width * height;
@@ -475,12 +460,7 @@ export function autoTileWalls(
    * Checks whether a cell contains a wall marker.
    */
   const isWall = (x: number, y: number): boolean => {
-    if (
-      x < 0 ||
-      y < 0 ||
-      x >= width ||
-      y >= height
-    ) {
+    if (x < 0 || y < 0 || x >= width || y >= height) {
       return false;
     }
 

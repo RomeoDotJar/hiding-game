@@ -3,7 +3,10 @@ import { AttributeComponent } from "../components.js";
 import type { IStatusEffect } from "./IStatusEffect.js";
 
 export class SlownessEffect implements IStatusEffect {
-  constructor(public potency: number, public duration: number) {}
+  constructor(
+    public potency: number,
+    public duration: number,
+  ) {}
   public name = "Slowness";
 
   inflict(attrs: AttributeComponent, potency: number) {
@@ -16,8 +19,9 @@ export class SlownessEffect implements IStatusEffect {
   }
 
   tick(attrs: AttributeComponent, dt: number) {
-    if (!attrs) // filler code
-        return;
+    if (!attrs)
+      // filler code
+      return;
     this.duration -= dt;
   }
 

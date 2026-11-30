@@ -15,17 +15,27 @@ import {
   Rectangle,
   Sprite,
   Text,
-  TextStyle,
   Texture,
   TextureStyle,
   Ticker,
 } from "pixi.js";
 import { connectToGame, GameNetwork } from "./network";
 import { DebugUI } from "./ui/DebugUI.js";
-import { getMoveX, getMoveY, isInteractKeyPressed, isMenuKeyPressed, isSecondaryKeyPressed } from "./input.js";
+import {
+  getMoveX,
+  getMoveY,
+  isInteractKeyPressed,
+  isMenuKeyPressed,
+  isSecondaryKeyPressed,
+} from "./input.js";
 import { Callbacks } from "@colyseus/sdk";
 import { PROXY_URL } from "./shared/constants.js";
-import { Player, WorldInfo } from "./shared/schema/MyRoomState.js";
+import {
+  Player,
+  WorldInfo,
+  InteractableState,
+  ChomperState,
+} from "./shared/schema/MyRoomState.js";
 import { WorldMap } from "./shared/world/WorldMap.js";
 import { loadMapData } from "./shared/world/utils/load.js";
 import { GeneratedGameplayObject as GameplayObject } from "./shared/world/generation/types/GameplayTypes.js";
@@ -38,10 +48,21 @@ import {
   TransformComponent,
   VelocityComponent,
   SightComponent,
+  AttributeComponent,
+  MonsterComponent,
 } from "./shared/simulation/components.js";
 import { CRTFilter, RGBSplitFilter } from "pixi-filters";
 import gsap from "gsap";
-import { ButtonState } from "./shared/input/MoveInput.js";
+import { BulletSystem } from "./shared/simulation/systems/BulletSystem.js";
+import { Bullet } from "./shared/simulation/entities/Bullet.js";
+import { Entity } from "@esengine/ecs-framework";
+import {
+  ApplyMethod,
+  Modifier,
+} from "./shared/simulation/attributes/Modifier.js";
+import { LinearBehavior } from "./shared/simulation/entities/bullets/LinearBehavior.js";
+import { BulletSpawnConfig } from "./shared/simulation/entities/config/BulletSpawnConfig.js";
+import { createChomperMonster } from "./shared/simulation/entities/monsters/chomper/factory.js";
 
 const debugUI = new DebugUI();
 
@@ -54,7 +75,6 @@ async function updateUptime() {
     const data = await response.json();
 
     if (data.remainingSeconds !== undefined) {
-      // Format as MM:SS
       const minutes = Math.floor(data.remainingSeconds / 60);
       const seconds = data.remainingSeconds % 60;
       const timeString = `${minutes}:${seconds.toString().padStart(2, "0")}`;
@@ -73,6 +93,8 @@ cameraContainer.sortableChildren = true;
 
 const playerContainer: Container = new Container();
 playerContainer.sortableChildren = true;
+const topEntityContainer: Container = new Container();
+topEntityContainer.sortableChildren = true;
 const debugContainer: Container = new Container();
 
 const fogContainer = new Container();
@@ -81,18 +103,13 @@ let fogTexture: Texture;
 let fogSprite: Sprite;
 
 const resizeFogSprite = (t: number = 0) => {
-  if (!fogTexture)
-    return;
+  if (!fogTexture) return;
   const width = window.innerWidth;
   const height = window.innerHeight;
 
   const targetWidth = width + 150 + ((1 + Math.cos(t / 4000)) * width) / 16;
   const targetHeight = height + 150 + ((1 + Math.sin(t / 3000)) * height) / 16;
 
-  // const scale = Math.max(
-  //     targetWidth / fogTexture.width,
-  //     targetHeight / fogTexture.height
-  // );
   const scaleX = targetWidth / fogTexture.width;
   const scaleY = targetHeight / fogTexture.height;
 
@@ -123,7 +140,6 @@ const blurFilter = new BlurFilter({
 });
 
 fogContainer.filters = [blurFilter, rbgSplitFilter, darkFilter];
-
 cameraContainer.filters = [crtFilter];
 
 const copyContainerFilters: Filter[] = [desaturateFilter];
@@ -197,50 +213,16 @@ function stopLoadingScreen(): void {
     .timeline({
       onComplete: () => {
         loadingGuiContainer.visible = false;
-
-        // Reset positions for the next transition.
         leftBorder.x = -width / 2;
         rightBorder.x = width;
         loadingText.alpha = 0;
         loadingTextTitle.alpha = 0;
       },
     })
-    .to(
-      leftBorder,
-      {
-        x: -width / 2,
-        duration: 0.45,
-        ease: "power3.in",
-      },
-      0,
-    )
-    .to(
-      rightBorder,
-      {
-        x: width,
-        duration: 0.45,
-        ease: "power3.in",
-      },
-      0,
-    )
-    .to(
-      loadingText,
-      {
-        alpha: 0,
-        duration: 0.2,
-        ease: "power2.in",
-      },
-      0,
-    )
-    .to(
-      loadingTextTitle,
-      {
-        alpha: 0,
-        duration: 0.5,
-        ease: "power2.in",
-      },
-      0,
-    );
+    .to(leftBorder, { x: -width / 2, duration: 0.45, ease: "power3.in" }, 0)
+    .to(rightBorder, { x: width, duration: 0.45, ease: "power3.in" }, 0)
+    .to(loadingText, { alpha: 0, duration: 0.2, ease: "power2.in" }, 0)
+    .to(loadingTextTitle, { alpha: 0, duration: 0.5, ease: "power2.in" }, 0);
 }
 
 async function initGame(app: Application, net: GameNetwork) {
@@ -251,16 +233,55 @@ async function initGame(app: Application, net: GameNetwork) {
   debugUI.updateField("PlayerID", room.sessionId);
 
   const worldId = room.state.players.get(room.sessionId)?.worldId;
-  const worldInfo = room.state.worlds.get(worldId!);
+  let worldInfo = room.state.worlds.get(worldId!);
 
   if (!worldInfo) {
     console.error("No world info found for player!");
     return;
   }
 
-  // 2. NOW the world exists! Setup player callbacks safely.
   const callbacks = Callbacks.get(room);
 
+  // Map to track all spawned interactables/monsters by their Network ID
+  const interactableEntities = new Map<string, Entity>();
+
+  const spawnInteractableEntity = (state: InteractableState) => {
+    const world = clientEngine.getWorld(currentWorldId);
+    if (!world) return;
+
+    if (interactableEntities.has(state.id)) return;
+
+    let entity: Entity | undefined;
+
+    if (state.type === "Chomper") {
+      const chomperState = state as ChomperState;
+      entity = createChomperMonster(
+        clientEngine,
+        currentWorldId,
+        chomperState.x,
+        chomperState.y,
+      );
+    } else {
+      // Generic interactables (Chest, Door, etc.)
+      entity = world.scene.createEntity(`Interactable_${state.id}`);
+      entity.addComponent(new TransformComponent(state.x, state.y));
+    }
+
+    if (entity) {
+      interactableEntities.set(state.id, entity);
+    }
+  };
+
+  const removeInteractableEntity = (id: string) => {
+    const world = clientEngine.getWorld(currentWorldId);
+    const entity = interactableEntities.get(id);
+    if (world && entity) {
+      world.scene.destroyEntities([entity]);
+      interactableEntities.delete(id);
+    }
+  };
+
+  // --- Player Entity Management ---
   const spawnPlayerEntity = (player: Player, sessionId: string) => {
     const world = clientEngine.getWorld(currentWorldId);
     if (!world) return;
@@ -274,7 +295,6 @@ async function initGame(app: Application, net: GameNetwork) {
     );
 
     if (isMe) {
-      //entity.addComponent(new SightComponent(120, 361, 0));
       callbacks.listen(player, "isHidden", (isHidden: boolean) => {
         console.log(isHidden ? "You are hiding." : "You left the closet.");
       });
@@ -285,11 +305,6 @@ async function initGame(app: Application, net: GameNetwork) {
     clientEngine.removePlayer(player.worldId, sessionId);
   };
 
-  // 4. Listen for FUTURE players
-  callbacks.onAdd("players", spawnPlayerEntity);
-  callbacks.onRemove("players", removePlayerEntity);
-
-  // World Id syncing
   const syncPlayerWorld = (player: Player, sessionId: string) => {
     const world = clientEngine.getWorld(currentWorldId);
     if (!world) return;
@@ -297,29 +312,25 @@ async function initGame(app: Application, net: GameNetwork) {
     const existingEntity = world.playerEntities.get(sessionId);
 
     if (player.worldId !== currentWorldId) {
-      if (existingEntity) {
-        removePlayerEntity(player, sessionId);
-      }
+      if (existingEntity) removePlayerEntity(player, sessionId);
       return;
     }
 
-    if (!existingEntity) {
-      spawnPlayerEntity(player, sessionId);
-    }
+    if (!existingEntity) spawnPlayerEntity(player, sessionId);
   };
+
   callbacks.onAdd("players", (player: Player, sessionId: string) => {
-    callbacks.listen(player, "worldId", () => {
-      syncPlayerWorld(player, sessionId);
-    });
+    callbacks.listen(player, "worldId", () =>
+      syncPlayerWorld(player, sessionId),
+    );
     syncPlayerWorld(player, sessionId);
   });
+  callbacks.onRemove("players", removePlayerEntity);
 
   const updatePlayerList = () => {
     const playerIds = Array.from(room.state.players.keys());
     const shortIds = playerIds.map((id: string) => id.substring(0, 4));
-
     const displayString = `${playerIds.length} [${shortIds.join(", ")}]`;
-
     debugUI.updateField("Players", displayString);
   };
 
@@ -327,95 +338,111 @@ async function initGame(app: Application, net: GameNetwork) {
   callbacks.onRemove("players", () => updatePlayerList());
   updatePlayerList();
 
-  room.onMessage("moveToWorld", async ({ worldInfo, worldId }) => {
-    console.log("To", worldId, "from", currentWorldId);
-    if (worldId === currentWorldId) return;
+  // --- World Transition ---
+  room.onMessage(
+    "moveToWorld",
+    async ({ worldInfo: newWorldInfo, worldId }) => {
+      if (worldId === currentWorldId) return;
+      startLoadingScreen(worldId);
 
-    console.log("Traversing...");
-    startLoadingScreen(worldId);
+      await new Promise<void>((resolve) => setTimeout(resolve, 500));
 
-    await new Promise<void>((resolve) => setTimeout(resolve, 500));
+      // Cleanup old world
+      room.state.players.forEach((player, sessionId) =>
+        removePlayerEntity(player, sessionId),
+      );
+      interactableEntities.forEach((entity) => {
+        const world = clientEngine.getWorld(currentWorldId);
+        if (world) world.scene.destroyEntities([entity]);
+      });
+      interactableEntities.clear();
 
-    room.state.players.forEach((player, sessionId) => {
-      removePlayerEntity(player, sessionId);
-    });
-    clientEngine.removeWorld(currentWorldId);
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      clientEngine.removeWorld(currentWorldId);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-    currentWorldId = worldId;
+      currentWorldId = worldId;
+      const newWorldMap = await loadFromWorldInfo(app, newWorldInfo);
+      if (!newWorldMap) return;
 
-    const newWorldMap = await loadFromWorldInfo(app, worldInfo);
-    if (!newWorldMap) return;
+      currentWorldMap = newWorldMap;
 
-    console.log("Transitioning to world:", worldId);
-    currentWorldMap = newWorldMap;
+      // Spawn players
+      room.state.players.forEach((player, sessionId) => {
+        if (player.worldId === currentWorldId)
+          spawnPlayerEntity(player, sessionId);
+      });
 
-    room.state.players.forEach((player, sessionId) => {
-      if (player.worldId === currentWorldId || sessionId === room.sessionId) {
-        spawnPlayerEntity(player, sessionId);
-      }
-    });
+      // Initial spawn of interactables/monsters (the ticker will handle the rest)
+      if (newWorldInfo.interactables.forEach)
+        newWorldInfo.interactables.forEach((state: InteractableState) => {
+          spawnInteractableEntity(state);
+        });
+      worldInfo = newWorldInfo;
 
-    await new Promise<void>((resolve) => setTimeout(resolve, 100));
-    stopLoadingScreen();
-  });
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+      stopLoadingScreen();
+    },
+  );
 
-  // Listen to the phase changing
-  callbacks.listen("phase", (newPhase: string) => {
-    //console.log("Phase changed to:", newPhase);
-    debugUI.updateField("Phase", newPhase.toUpperCase());
-  });
+  callbacks.listen("phase", (newPhase: string) =>
+    debugUI.updateField("Phase", newPhase.toUpperCase()),
+  );
+  callbacks.listen("phaseTimer", (timeRemaining: number) =>
+    debugUI.updateField("Timer", `${timeRemaining}s`),
+  );
 
-  // Listen to the timer
-  callbacks.listen("phaseTimer", (timeRemaining: number) => {
-    debugUI.updateField("Timer", `${timeRemaining}s`);
-  });
-
-  setInterval(() => {
-    room.ping((ms: number) => {
-      debugUI.updateField("Ping", `${ms}ms`);
-    });
-  }, 1000);
-
+  setInterval(
+    () => room.ping((ms: number) => debugUI.updateField("Ping", `${ms}ms`)),
+    1000,
+  );
   setInterval(updateUptime, 15000);
   updateUptime();
 
-  // WAIT for the map to load AND the SimulationEngine world to be created.
-  const loadedMapData = await loadMapData(worldInfo);
-  currentWorldMap = loadedMapData.worldMap!;
   currentWorldId = worldId ?? "";
 
-  await loadFromWorldMap(
-    app,
-    currentWorldMap,
-    loadedMapData.gameplayObjects,
-    loadedMapData.generatedRooms,
+  while (!currentWorldMap) {
+    const worldMap = await loadFromWorldInfo(app, worldInfo);
+    if (!worldMap) continue;
+    currentWorldMap = worldMap;
+  }
+
+  // Initial spawn
+  room.state.players.forEach((player, sessionId) =>
+    spawnPlayerEntity(player, sessionId),
   );
+  worldInfo.interactables.forEach((state) => spawnInteractableEntity(state));
 
-  // Manually spawn players who are ALREADY in the room
-  room.state.players.forEach((player, sessionId) => {
-    spawnPlayerEntity(player, sessionId);
-  });
+  let lastVisibleAt = 0;
+  let pendingEvents: { event: () => void; age: number }[] = [];
 
+  // --- Main Game Loop ---
   app.ticker.add((ticker: Ticker) => {
     const now = performance.now();
     const steps = predict.tick(now);
     const deltaTime = Math.min(0.1, ticker.deltaMS / 1000);
 
+    if (pendingEvents.length > 0) {
+      for (const data of pendingEvents) {
+        const age = data.age + deltaTime;
+        if (age >= 0) data.event();
+        data.age = age;
+      }
+      pendingEvents = pendingEvents.filter((data) => data.age < 0);
+    }
+    lastVisibleAt = Date.now();
+
     const world = clientEngine.getWorld(currentWorldId);
     if (!world) return;
 
-    // console.dir(world, { depth: 5 });
+    if (bulletSystem) bulletSystem.dt = deltaTime;
 
     const localPlayerSchema = room.state.players.get(room.sessionId);
     const localEntity = world.playerEntities.get(room.sessionId);
 
-    // ==========================================
-    // 1. APPLY LOCAL INPUT (Prediction)
-    // ==========================================
+    // 1. Local Input
     if (localPlayerSchema && localEntity) {
       for (let i = 0; i < steps; i++) {
-        const moveX = getMoveX(); // -1, 0, 1
+        const moveX = getMoveX();
         const moveY = getMoveY();
 
         input.data.moveX = moveX;
@@ -425,66 +452,100 @@ async function initGame(app: Application, net: GameNetwork) {
         input.data.menu = isMenuKeyPressed();
         input.send();
 
-        debugUI.updateField("ZXC",input.data.interact+""+input.data.secondary+input.data.menu);
-
-        // Feed input directly into the ECS entity
         clientEngine.setPlayerInput(
           localPlayerSchema.worldId,
           room.sessionId,
           moveX,
           moveY,
         );
-
-        // (Your locker interaction logic goes here, unchanged)
       }
     }
 
-    // ==========================================
-    // 1.1. UPDATE FILTERS
-    // ==========================================
+    // 2. Filters
     crtFilter.time = app.ticker.lastTime / 2;
     rbgSplitFilter.red.x = (3 - Math.sin(app.ticker.lastTime / 8000)) / 2;
     rbgSplitFilter.green.y = -(3 - Math.cos(app.ticker.lastTime / 9000)) / 2;
 
-    // ==========================================
-    // 1.2. DRAW FOG
-    // ==========================================
+    // 3. Fog of War
     resizeFogSprite(app.ticker.lastTime);
-
     if (localEntity) {
       const transform = localEntity.getComponent(TransformComponent);
       const sight = localEntity.getComponent(SightComponent);
 
       if (transform && sight) {
-        // 1. Update sight direction based on movement or mouse (for testing)
-        // (In a real game, update this based on where the player is aiming)
-
-        // 2. Get all entities in the current world
         let allEntities =
           clientEngine
             .getWorld(currentWorldId)
             ?.scene.querySystem.queryAll(TransformComponent).entities || [];
         allEntities = allEntities.filter((ent) => ent.id !== localEntity.id);
 
-        // 3. Draw the vision polygon
         visionRenderer.draw(
           currentWorldMap,
-          transform.x, // Convert to screen pixels!
+          transform.x,
           transform.y,
           sight,
           allEntities,
         );
-
-        // Apply upscaling to the mask as well
         visionRenderer.getGraphics().scale.set(TILEMAP_UPSCALE);
       }
     }
 
-    // ==========================================
-    // 2. SYNC REMOTE PLAYERS (Colyseus -> ECS)
-    // ==========================================
+    // 4. Sync Interactables (Spawn, Sync, and Remove via Polling)
+    const currentWorldInfo = room.state.worlds.get(currentWorldId);
+    if (currentWorldInfo) {
+      // Spawn new + Sync existing
+      currentWorldInfo.interactables.forEach((state, id) => {
+        if (!interactableEntities.has(id)) {
+          spawnInteractableEntity(state);
+        }
+
+        const entity = interactableEntities.get(id);
+        if (!entity) return;
+
+        const transform = entity.getComponent(TransformComponent);
+        if (transform) {
+          // transform.x += (state.x - transform.x) * 0.0625;
+          // transform.y += (state.y - transform.y) * 0.0625;
+        }
+
+        if (state.type === "Chomper") {
+          const cState = state as ChomperState;
+          const sight = entity.getComponent(SightComponent);
+          if (sight) {
+            sight.direction = cState.direction ?? 0;
+          }
+          const ai = entity.getComponent(MonsterComponent);
+          debugUI.updateField(
+            "ChomperPos",
+            Math.round(cState.x) * TILEMAP_UPSCALE +
+              " " +
+              Math.round(cState.y) * TILEMAP_UPSCALE,
+          );
+          if (ai) {
+            const pos = ai.currentGoal?.getCurrentTarget();
+            if (pos) {
+              debugUI.updateField(
+                "ChomperGoal",
+                Math.round(pos.x) * TILE_WIDTH * TILEMAP_UPSCALE +
+                  " " +
+                  Math.round(pos.y) * TILE_HEIGHT * TILEMAP_UPSCALE,
+              );
+            }
+          }
+        }
+      });
+
+      // Remove stale interactables
+      for (const [id] of interactableEntities) {
+        if (!currentWorldInfo.interactables.has(id)) {
+          removeInteractableEntity(id);
+        }
+      }
+    }
+
+    // 5. Sync Remote Players
     for (const [sessionId, playerSchema] of room.state.players) {
-      if (sessionId === room.sessionId) continue; // Local player is predicted
+      if (sessionId === room.sessionId) continue;
 
       const entity = world.playerEntities.get(sessionId);
       if (!entity) continue;
@@ -493,40 +554,18 @@ async function initGame(app: Application, net: GameNetwork) {
       const vel = entity.getComponent(VelocityComponent);
 
       if (transform && vel) {
-        // We overwrite the ECS position with the server's position
-        // To prevent snapping, we can lerp the ECS position towards the server position
         transform.x += (playerSchema.x - transform.x) * 0.3;
         transform.y += (playerSchema.y - transform.y) * 0.3;
-
-        // Sync velocity (useful if you use it for animation or sight direction)
         vel.vx = playerSchema.vx;
         vel.vy = playerSchema.vy;
       }
     }
 
-    // ==========================================
-    // 3. SYNC LOCAL PLAYER (Reconciliation)
-    // ==========================================
-    if (localPlayerSchema && localEntity) {
-      const transform = localEntity.getComponent(TransformComponent);
-      if (transform) {
-        // The server is the ultimate authority. We snap the ECS to the reconciled prediction position.
-        transform.x = (predict.value(localPlayerSchema, "x") + transform.x) / 2;
-        transform.y = (predict.value(localPlayerSchema, "y") + transform.y) / 2;
-      }
-    }
-
-    // ==========================================
-    // 4. TICK SIMULATION ENGINE
-    // ==========================================
-    // This runs MovementSystem (which applies wall collisions) and RenderSystem (which updates sprites)
+    // 6. Tick ECS
     clientEngine.tick(deltaTime);
 
-    // ==========================================
-    // 5. CAMERA & UI (Unchanged)
-    // ==========================================
+    // 7. Camera
     const localTransform = localEntity?.getComponent(TransformComponent);
-
     if (localTransform) {
       cameraContainer.x =
         window.innerWidth / 2 - localTransform.x * TILEMAP_UPSCALE;
@@ -537,6 +576,63 @@ async function initGame(app: Application, net: GameNetwork) {
       fogSprite.y = localTransform.y * TILEMAP_UPSCALE - 64;
     }
   });
+
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) location.reload();
+  });
+
+  const RELOAD_AFTER_MS_AFK = 1000 * 60 * 2.5;
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    const now = Date.now();
+    const hiddenMs = now - lastVisibleAt;
+    lastVisibleAt = Date.now();
+
+    if (hiddenMs >= RELOAD_AFTER_MS_AFK) {
+      console.warn(`Tab hidden ${(hiddenMs / 1000) | 0}s, reloading`);
+      location.reload();
+      return;
+    }
+
+    const world = clientEngine.getWorld(currentWorldId);
+    if (!world) return;
+
+    let remaining = Math.min(hiddenMs / 1000, 20);
+    if (remaining > 0.05) console.log("Caught up by", remaining);
+    while (remaining > 0) {
+      const step = Math.min(remaining, 0.05);
+      clientEngine.tick(step);
+      remaining -= step;
+
+      for (const data of pendingEvents) {
+        const age = data.age + step;
+        if (age >= 0) data.event();
+        data.age = age;
+      }
+      pendingEvents = pendingEvents.filter((data) => data.age < 0);
+    }
+  });
+
+  room.onMessage("spawnBullet", (bulletSpawnConfig: BulletSpawnConfig) => {
+    const world = clientEngine.getWorld(currentWorldId);
+    if (!world) return;
+
+    const ageSec = (lastVisibleAt - bulletSpawnConfig.createdAt) / 1000;
+
+    pendingEvents.push({
+      event: () => {
+        const behavior = new LinearBehavior(bulletSpawnConfig.target);
+        clientEngine.createBulletEntity(
+          world.id,
+          "" + bulletSpawnConfig.entityId,
+          behavior,
+          bulletSeed,
+        );
+      },
+      age: ageSec,
+    });
+  });
 }
 
 async function renderMapData(
@@ -545,6 +641,7 @@ async function renderMapData(
   gameplayObjects?: GameplayObject[],
   generatedRooms: GeneratedRoom[] = [],
 ) {
+  if (!gameplayObjects && !generatedRooms) return;
   const mapData = worldMap.mapData;
 
   const tilesetInfo = mapData.tilesets[0];
@@ -552,149 +649,16 @@ async function renderMapData(
     `assets/${tilesetInfo.source.split(".")[0]}.png`,
   );
 
-  const objectContainer = new Container();
-
   for (const copyContainer of copyContainers) {
-    copyContainer.destroy();
+    copyContainer.destroy({ children: true, texture: false });
   }
   copyContainers = [];
 
-  window.addEventListener("resize", () => {
-    resizeFogSprite();
-  });
-
-  if (!gameplayObjects) gameplayObjects = [];
+  window.addEventListener("resize", () => resizeFogSprite());
 
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  for (const obj of gameplayObjects) {
-    const pixelX =
-      (obj.position.x + (obj.footprint?.width ?? 1) / 2) * 8 * TILEMAP_UPSCALE;
-    const pixelY =
-      (obj.position.y + (obj.footprint?.height ?? 1) / 2) * 8 * TILEMAP_UPSCALE;
-
-    const g = new Graphics();
-    let color = 0xffffff;
-    if (obj.kind === "Chest") color = 0x00ff00; // Green
-    if (obj.kind === "Ritual") color = 0xff00ff; // Purple
-    if (obj.kind === "Closet") color = 0x0000ff; // Blue
-    if (obj.kind === "Door") color = 0xff8800; // Orange
-    if (obj.kind === "SpawnArea") color = 0xffff00; // Yellow
-
-    // Draw a small square for the object
-    g.rect(
-      -4 * TILEMAP_UPSCALE,
-      -4 * TILEMAP_UPSCALE,
-      8 * TILEMAP_UPSCALE,
-      8 * TILEMAP_UPSCALE,
-    ).fill(color);
-    g.x = pixelX;
-    g.y = pixelY;
-
-    const debug_g = new Graphics();
-
-    const style = new TextStyle({
-      fontFamily: "Consolas,Arial",
-      fontSize: 12,
-      fill: 0xffffff,
-      lineHeight: 16,
-      stroke: { color: 0x000000, width: 4 },
-    });
-
-    let text = "";
-    for (const key of Object.keys(obj)) {
-      const value: string = obj[key as keyof typeof obj]?.toString() ?? "";
-      if (!value || value.startsWith("[")) continue;
-      text += key + ": " + value + "\n";
-    }
-
-    const label = new Text({ text: text, style });
-    label.resolution = 2;
-
-    label.anchor.set(0.5, 1);
-    label.y = -12;
-
-    debug_g.addChild(label);
-
-    g.eventMode = "dynamic";
-    g.addEventListener("mouseover", () => {
-      debug_g.visible = debugUI.isVisible();
-    });
-    g.addEventListener("mouseleave", () => {
-      debug_g.visible = false;
-    });
-
-    debug_g.visible = false;
-    g.addChild(debug_g);
-
-    // Add to a container (e.g., a new `interactableContainer` or `tileContainer`)
-    objectContainer.addChild(g);
-  }
-  await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  for (const room of generatedRooms) {
-    const pixelX = room.bounds.x * TILE_WIDTH * TILEMAP_UPSCALE;
-    const pixelY = room.bounds.y * TILE_HEIGHT * TILEMAP_UPSCALE;
-
-    const g = new Graphics();
-    const color = 0xffffff;
-
-    // Draw a small square for the object
-    g.rect(
-      (TILE_WIDTH / 2) * TILEMAP_UPSCALE,
-      (TILE_HEIGHT / 2) * TILEMAP_UPSCALE,
-      (room.bounds.width - 1) * TILE_WIDTH * TILEMAP_UPSCALE,
-      (room.bounds.height - 1) * TILE_HEIGHT * TILEMAP_UPSCALE,
-    ).fill({ color, alpha: 0.0625 });
-    g.x = pixelX;
-    g.y = pixelY;
-
-    const debug_g = new Graphics();
-
-    const style = new TextStyle({
-      fontFamily: "Consolas,Arial",
-      fontSize: 12,
-      fill: 0xffffff,
-      lineHeight: 16,
-      stroke: { color: 0x000000, width: 4 },
-    });
-
-    let text = "";
-    for (const key of Object.keys(room)) {
-      const value: string = room[key as keyof typeof room]?.toString() ?? "";
-      if (!value || value.startsWith("[")) continue;
-      text += key + ": " + value + "\n";
-    }
-    for (const key of Object.keys(room.bounds)) {
-      const value: string =
-        room.bounds[key as keyof typeof room.bounds]?.toString() ?? "";
-      if (!value || value.startsWith("[")) continue;
-      text += key + ": " + value + "\n";
-    }
-
-    const label = new Text({ text: text, style });
-    label.resolution = 2;
-
-    label.anchor.set(0.5, 1);
-    label.y = -12;
-
-    debug_g.addChild(label);
-
-    g.eventMode = "dynamic";
-    g.addEventListener("mouseover", () => {
-      debug_g.visible = debugUI.isVisible();
-    });
-    g.addEventListener("mouseleave", () => {
-      debug_g.visible = false;
-    });
-
-    debug_g.visible = false;
-    g.addChild(debug_g);
-
-    // Add to a container (e.g., a new `interactableContainer` or `tileContainer`)
-    objectContainer.addChildAt(g, 0);
-  }
 
   const renderScale = TILEMAP_UPSCALE;
-
   const tileTextures: Record<number, Texture> = {};
   const cols = Math.floor(baseTexture.width / mapData.tilewidth);
   const rows = Math.floor(baseTexture.height / mapData.tileheight);
@@ -717,7 +681,6 @@ async function renderMapData(
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   for (const layer of mapData.layers) {
     if (layer.type !== "tilelayer" || !layer.visible || !layer.data) continue;
-    //console.log(layer);
 
     const layerContainer = new Container();
     layerContainer.alpha = layer.opacity ?? 1;
@@ -728,7 +691,6 @@ async function renderMapData(
       copyContainer = new Container();
       copyContainer.alpha = layerContainer.alpha;
       copyContainer.filters = copyContainerFilters;
-
       copyContainers.push(copyContainer);
     }
 
@@ -736,7 +698,6 @@ async function renderMapData(
       const rawGid = layer.data[i];
       if (rawGid === 0) continue;
 
-      // Strip Tiled's bitmask flags (horizontal/vertical/diagonal flips)
       const cleanGid = rawGid & ~(FLIP_D | FLIP_H | FLIP_V);
       const texture = tileTextures[cleanGid];
 
@@ -755,8 +716,6 @@ async function renderMapData(
 
           if (flipD) {
             sprite.rotation = Math.PI / 2;
-            // Because PixiJS rotates first and scales second,
-            // Tiled's horizontal flip becomes vertical scale, and vertical flip becomes inverted horizontal scale
             sprite.scale.x *= flipV ? -1 : 1;
             sprite.scale.y *= flipH ? 1 : -1;
           } else {
@@ -786,28 +745,29 @@ async function renderMapData(
       try {
         cameraContainer.getChildIndex(playerContainer);
       } catch {
-        cameraContainer.addChild(objectContainer);
         cameraContainer.addChild(debugContainer);
         cameraContainer.addChild(playerContainer);
       }
     }
 
-    // Optimize static layers by caching them as a single texture
     layerContainer.cacheAsTexture(true);
     cameraContainer.addChild(layerContainer);
   }
   cameraContainer.addChild(fogContainer);
+  cameraContainer.addChild(topEntityContainer);
   for (const copyContainer of copyContainers) {
     fogContainer.addChildAt(copyContainer, 1);
   }
 }
 
-// TILEMAP INIT
+let bulletSystem: BulletSystem;
+let bulletSeed: number = 0;
+
 async function loadFromWorldInfo(app: Application, worldInfo: WorldInfo) {
   const { worldMap, gameplayObjects, generatedRooms } =
     await loadMapData(worldInfo);
   if (!worldMap) return;
-
+  bulletSeed = worldInfo.bulletSeed ?? bulletSeed;
   return loadFromWorldMap(app, worldMap, gameplayObjects, generatedRooms);
 }
 
@@ -835,10 +795,21 @@ async function loadFromWorldMap(
 
   const tryWorld = clientEngine.getWorld(currentWorldId);
   if (!tryWorld) clientEngine.createWorld(currentWorldId, worldMap);
-  // Add the Client-specific Render System
-  const renderSystem = new RenderSystem();
-  renderSystem.setStage(playerContainer);
-  clientEngine.getWorld(currentWorldId)!.scene.addSystem(renderSystem);
+  const world = clientEngine.getWorld(currentWorldId)!;
+
+  const renderSystem = new RenderSystem(); //worldMap);
+  renderSystem.setStage(playerContainer, topEntityContainer);
+  world.scene.addSystem(renderSystem);
+
+  bulletSystem = new BulletSystem(
+    (bullet: Bullet, target: Entity, damage: number) => {
+      const attrs = target.getComponent(AttributeComponent)!.attributes;
+      attrs
+        .get("health")
+        ?.addModifier(bullet.name, new Modifier(-damage, ApplyMethod.ADDITION));
+    },
+  );
+  world.scene.addSystem(bulletSystem);
 
   return worldMap;
 }
@@ -851,7 +822,6 @@ const FLIP_D = 0x20000000;
 
 (async () => {
   const app = new Application();
-
   await app.init({ background: "#1099bb", resizeTo: window });
 
   fogTexture = await Assets.load<Texture>(
@@ -859,7 +829,7 @@ const FLIP_D = 0x20000000;
   );
   fogSprite = new Sprite(fogTexture);
   fogSprite.anchor = 0.5;
-  fogContainer.addChildAt(fogSprite,0);
+  fogContainer.addChildAt(fogSprite, 0);
 
   document.getElementById("pixi-container")!.appendChild(app.canvas);
   debugUI.addField("Version", GAME_VERSION);
@@ -878,30 +848,18 @@ const FLIP_D = 0x20000000;
   if (!isMobile.any) {
     debugUI.addInputField("FPS Cap", 0, (val) => {
       const newCap = parseInt(val, 10);
-      if (!isNaN(newCap) && newCap > 0) {
-        app.ticker.maxFPS = newCap;
-      }
+      if (!isNaN(newCap) && newCap > 0) app.ticker.maxFPS = newCap;
     });
   }
 
-  app.ticker.add(() => {
-    debugUI.updateField("FPS", Math.round(app.ticker.FPS));
-  });
+  app.ticker.add(() => debugUI.updateField("FPS", Math.round(app.ticker.FPS)));
 
   window.addEventListener("keydown", (ev: KeyboardEvent) => {
     if (ev.key == "`") debugUI.setVisible(!debugUI.isVisible());
   });
 
-  // const response = await fetch("assets/test..tmj");
-  // const mapData: TiledMap = await response.json();
-
-  // let worldMap = await loadFromWorldMap(app, new WorldMap(mapData));
-  // loadedWorldMap = worldMap;
-
   connectToGame()
-    .then((net: GameNetwork) => {
-      initGame(app, net);
-    })
+    .then((net: GameNetwork) => initGame(app, net))
     .catch((error) => {
       console.error("Failed to connect to the game server:", error);
       debugUI.updateField("Room", "ERROR! " + error);

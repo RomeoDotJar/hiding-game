@@ -53,7 +53,7 @@ export class WorldMap {
   // Check if a specific grid cell is solid
   public isSolid(tileX: number, tileY: number): boolean {
     if (tileX < 0 || tileX >= this.cols || tileY < 0 || tileY >= this.rows) {
-      return false; // Treat out-of-bounds as empty air
+      return true; // Treat out-of-bounds as solid (for pathfinding)
     }
     return this.collisionGrid[tileY * this.cols + tileX] === 1;
   }

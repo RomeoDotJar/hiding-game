@@ -19,7 +19,7 @@ export class Player extends Schema {
 
   @type("number") ping: number = 100;
 
-  @type("string") name: string = "Unknown";
+  @type("string") sessionId: string = "Unknown";
 
   @type("string") worldId: string = "Hub";
 
@@ -30,7 +30,23 @@ export class Player extends Schema {
 // INTERACTABLES
 export class InteractableState extends Schema {
   @type("string") id: string = "";
-  @type("string") type: "Door" | "Chest" | "Ritual" | "Closet" = "Chest";
+  // For the client to know which factory to use
+  @type("string") type: "Door" | "Chest" | "Ritual" | "Closet" | "Chomper" =
+    "Chest";
+
+  @type("number") x: number = 0;
+  @type("number") y: number = 0;
+}
+
+export class MonsterState extends InteractableState {
+  type = "Chomper" as const;
+  @type("number") direction: number = 0; // In radians
+}
+
+export class ChomperState extends MonsterState {
+  // AI & Ability states (useful for visual effects like flashing red during dash)
+  @type("string") aiState: string = "PATROL";
+  @type("string") dashState: string = "READY";
 }
 
 export class DoorState extends InteractableState {
@@ -57,8 +73,11 @@ export class ClosetState extends InteractableState {
 export class WorldInfo extends Schema {
   @type("string") type: string = "Hub"; // "Hub" | "GameBoard"
   @type("string") path: string = ""; // For static GameBoards
-  mapData: LoadedMapData = {}; // For static GameBoards
-  @type("number") seed: number = 0; // For procedural GameBoards
+  mapData: LoadedMapData = {}; // For heavy procedural GameBoards
+
+  @type("number") mapSeed: number = 0; // For light procedural GameBoards
+  @type("number") bulletSeed: number = 0; // For procedural GameBoards
+
   @type("number") width: number = 30;
   @type("number") height: number = 30;
 

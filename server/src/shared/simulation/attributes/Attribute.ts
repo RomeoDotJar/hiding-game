@@ -23,8 +23,9 @@ export class Attribute {
   public recalculate() {
     this.current = this.base;
 
-    const sortedModifiers = Array.from(this.modifiers.values())
-      .sort((a, b) => a.applyMethod - b.applyMethod);
+    const sortedModifiers = Array.from(this.modifiers.values()).sort(
+      (a, b) => a.applyMethod - b.applyMethod,
+    );
 
     for (const mod of sortedModifiers) {
       this.current = mod.apply(this.current);

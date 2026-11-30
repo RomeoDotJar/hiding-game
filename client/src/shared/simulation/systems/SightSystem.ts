@@ -1,12 +1,12 @@
 import { EntitySystem, Matcher, Entity } from "@esengine/ecs-framework";
-import { WorldMap } from "../../world/WorldMap";
+import { WorldMap } from "../../world/WorldMap.js";
 import {
   ColliderComponent,
   PlayerComponent,
   SightComponent,
   TransformComponent,
-} from "../components";
-import { lineIntersectsCircle } from "../../world/utils/mathUtils";
+} from "../components.js";
+import { lineIntersectsCircle } from "../../world/utils/mathUtils.js";
 
 export class SightSystem extends EntitySystem {
   constructor(private worldMap: WorldMap) {
@@ -31,7 +31,7 @@ export class SightSystem extends EntitySystem {
       const vTransform = viewer.getComponent(TransformComponent)!;
       const vSight = viewer.getComponent(SightComponent)!;
 
-      vSight.seenIds = [];
+      vSight.seenEntityIds = [];
 
       for (const target of targets) {
         if (viewer === target) continue;
@@ -67,6 +67,8 @@ export class SightSystem extends EntitySystem {
           const bTransform = blocker.getComponent(TransformComponent)!;
           const bCollider = blocker.getComponent(ColliderComponent)!;
 
+          if (!bCollider.castShadow) continue;
+
           if (
             lineIntersectsCircle(
               vTransform.x,
@@ -85,7 +87,7 @@ export class SightSystem extends EntitySystem {
 
         // 5. If not blocked, add to seen IDs
         if (!blockedByEntity) {
-          vSight.seenIds.push(target.id);
+          vSight.seenEntityIds.push(target.id);
         }
       }
     }

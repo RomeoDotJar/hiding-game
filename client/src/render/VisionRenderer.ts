@@ -1,13 +1,13 @@
 import { Graphics, Container } from "pixi.js";
-import { WorldMap } from "../shared/world/WorldMap";
+import { WorldMap } from "../shared/world/WorldMap.js";
 import {
   ColliderComponent,
   SightComponent,
   TransformComponent,
-} from "../shared/simulation/components";
+} from "../shared/simulation/components.js";
 import { Entity } from "@esengine/ecs-framework";
-import { lineIntersectsCircle } from "../shared/world/utils/mathUtils";
-import { TILE_HEIGHT, TILE_WIDTH } from "../shared/world/MapGeometry";
+import { lineIntersectsCircle } from "../shared/world/utils/mathUtils.js";
+import { TILE_HEIGHT, TILE_WIDTH } from "../shared/world/MapGeometry.js";
 
 export class VisionRenderer {
   private graphics: Graphics;
@@ -74,6 +74,8 @@ export class VisionRenderer {
         const t = entity.getComponent(TransformComponent);
         const c = entity.getComponent(ColliderComponent);
         if (!t || !c) continue;
+
+        if (!c.castShadow) continue;
 
         if (
           lineIntersectsCircle(

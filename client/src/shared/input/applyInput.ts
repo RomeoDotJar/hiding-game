@@ -13,7 +13,6 @@ export function applyInput(
   const speed = 75;
 
   // Store velocity in units per second (NOT units per tick!)
-  // This is crucial so remote client extrapolation math works correctly.
   player.vx = cmd.moveX * speed;
   player.vy = cmd.moveY * speed;
 
@@ -21,8 +20,7 @@ export function applyInput(
   const nextY = player.y + player.vy * dt;
 
   if (worldMap && worldMap()) {
-    // 1. Resolve X-axis movement
-    player.x = resolveAxisCollision(
+    const resultX = resolveAxisCollision(
       worldMap()!,
       player.x,
       nextX,
@@ -30,9 +28,9 @@ export function applyInput(
       radius,
       true,
     );
+    player.x = resultX.coord;
 
-    // 2. Resolve Y-axis movement (using the newly resolved X position)
-    player.y = resolveAxisCollision(
+    const resultY = resolveAxisCollision(
       worldMap()!,
       player.y,
       nextY,
@@ -40,6 +38,7 @@ export function applyInput(
       radius,
       false,
     );
+    player.y = resultY.coord;
   } else {
     // Fallback if no map is loaded yet
     player.x = nextX;
