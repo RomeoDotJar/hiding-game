@@ -16,7 +16,7 @@ export function createChomperMonster(
   worldId: string,
   x: number,
   y: number,
-  networkId: string = undefined
+  networkId: string = ""
 ): Entity | undefined {
   const e = simEngine.createEntity(worldId, "ChomperMonster", networkId);
   if (!e) return;
