@@ -1,6 +1,6 @@
 import { Entity } from "@esengine/ecs-framework";
 import { DEFAULT_MONSTER_COLLISIONS } from "../../../collisionLayers.js";
-import { ChargeDashComponent, TickMovementComponent } from "./components.js";
+import { TickMovementComponent } from "./components.js";
 import {
   TransformComponent,
   VelocityComponent,
@@ -16,8 +16,9 @@ export function createChomperMonster(
   worldId: string,
   x: number,
   y: number,
+  networkId: string = undefined,
 ): Entity | undefined {
-  const e = simEngine.createEntity(worldId, "ChomperMonster");
+  const e = simEngine.createEntity(worldId, "ChomperMonster", networkId);
   if (!e) return;
 
   e.addComponent(new TransformComponent(x, y, true));
@@ -30,7 +31,6 @@ export function createChomperMonster(
   e.addComponent(new SightComponent(40, 180, 0)); // 180 deg FOV
 
   e.addComponent(new TickMovementComponent());
-  e.addComponent(new ChargeDashComponent());
 
   return e;
 }

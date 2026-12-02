@@ -34,8 +34,8 @@ export function loadGameplayObjectsToWorldInfo(gameplayObjects: GameplayObject[]
                 continue;
         }
 
-        state.id = obj.id.toString();
-        worldInfo.interactables.set(state.id, state);
+        state.id = "obj_"+obj.id;
+        worldInfo.interactables.set(obj.id.toString(), state);
     }
 
     return worldInfo;

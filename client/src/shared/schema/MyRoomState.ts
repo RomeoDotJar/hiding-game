@@ -41,11 +41,26 @@ export class InteractableState extends Schema {
 export class MonsterState extends InteractableState {
   type = "Chomper" as const;
   @type("number") direction: number = 0; // In radians
+
+  @type("string") aiState: "PATROL" | "CAUTIOUS" | "CHASE" | "ATTACK" =
+    "PATROL";
+  @type("number") lastKnownPlayerPosX: number | null = null;
+  @type("number") lastKnownPlayerPosY: number | null = null;
+
+  @type("number") power: number = 1;
+  @type("number") tension: number = 0;
+  @type("number") frustration: number = 0;
+  @type("number") awareness: number = 0;
+
+  @type("number") maxStamina: number = 12;
+  @type("number") stamina: number = 12;
+
+  @type("string") currentTargetEntityId: string = "";
+  @type("number") currentTargetX: number | null = null;
+  @type("number") currentTargetY: number | null = null;
 }
 
 export class ChomperState extends MonsterState {
-  // AI & Ability states (useful for visual effects like flashing red during dash)
-  @type("string") aiState: string = "PATROL";
   @type("string") dashState: string = "READY";
 }
 

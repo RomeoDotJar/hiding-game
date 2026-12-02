@@ -3,7 +3,7 @@
   "baseStats": { "health": 500, "stamina": 12 },
   "components": [
     { "type": "TickMovement", "tickRate": 5.33, "distance": 16 },
-    { "type": "ChargeDash", "intervalLength": 10, "perInterval": 1, "dashSpeed": 120, "windup": 1.167, "duration": 3 },
+    { "type": "ChargeDash", "intervalLength": 10, "perInterval": 1, "dashSpeed": 160, "windup": 1.167, "duration": 3 },
     { "type": "BulletAttack", "patterns": ["pointScanshot", "pointBomb"] }
   ]
 }

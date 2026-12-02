@@ -11,13 +11,13 @@ export class TransformComponent extends Component {
   constructor(
     public x: number = 0,
     public y: number = 0,
-    public alwaysOnTop: boolean = false
+    public alwaysOnTop: boolean = false,
   ) {
     super();
   }
 
   public distanceToSqr(x: number, y: number) {
-    return Math.pow(this.x-x, 2) + Math.pow(this.y-y, 2);
+    return Math.pow(this.x - x, 2) + Math.pow(this.y - y, 2);
   }
 
   public distanceTo(x: number, y: number) {
@@ -39,7 +39,7 @@ export class VelocityComponent extends Component {
   }
 
   public lengthSqr() {
-    return this.vx*this.vx+this.vy*this.vy;
+    return this.vx * this.vx + this.vy * this.vy;
   }
 
   public length() {
@@ -48,7 +48,10 @@ export class VelocityComponent extends Component {
 
   public normalized(factor: number = 1) {
     const l = this.length();
-    return new VelocityComponent(factor*this.vx/l, factor*this.vy/l);
+    return new VelocityComponent(
+      (factor * this.vx) / l,
+      (factor * this.vy) / l,
+    );
   }
 
   public copyFrom(comp: VelocityComponent) {
@@ -116,7 +119,7 @@ export class SightComponent extends Component {
     public range: number = 80, // In pixels
     public angle: number = 90, // In degrees
     public direction: number = 0, // In radians
-    public seenEntityIds: number[] = [],
+    public seenEntityIds: string[] = [],
   ) {
     super();
   }
@@ -134,27 +137,40 @@ export class PlayerComponent extends Component {
 export class MonsterComponent extends Component {
   constructor(
     public state: "PATROL" | "CAUTIOUS" | "CHASE" | "ATTACK" = "PATROL",
-    public targetEntityId: number | null = null,
-    public lastKnownPlayerPos: { x: number, y: number } | null = null,
-    public power: number = 1,          // Scales with global power meter
-    public awareness: number = 0,      // 0 to 1
-    public currentGoal: PathGoal | null = null
-  ) { super(); }
+    public targetEntityId: string | null = null,
+    public lastKnownPlayerPos: { x: number; y: number } | null = null,
+
+    public power: number = 1, // Rises as the round goes on
+    public tension: number = 0, // Rises as the round goes on but drops whenever a chase is started
+    public frustration: number = 0, // Rises as chases go on but drops whenever damage is dealt successfully
+    public awareness: number = 0, // Rises as a player is being seen
+
+    public maxStamina: number = 12, // Depletes at a rate of 1/sec during chases, refills passively
+    public stamina: number = maxStamina, // Depletes at a rate of 1/sec during chases, refills passively
+    
+    public currentGoal: PathGoal | null = null,
+  ) {
+    super();
+  }
 }
 
 @ECSComponent("PathfindingComponent")
 export class PathfindingComponent extends Component {
-  public path: { x: number, y: number }[] = [];
+  public path: { x: number; y: number }[] = [];
   public pathIndex: number = 0;
-  public repathTimer: number = 0; 
+  public repathTimer: number = 0;
   public stuck: boolean = false;
-  
-  constructor() { super(); }
+
+  constructor() {
+    super();
+  }
 }
 
 @ECSComponent("RandomComponent")
 export class RandomComponent extends Component {
-  constructor(public rng: PRNG) { super(); }
+  constructor(public rng: PRNG) {
+    super();
+  }
 }
 
 @ECSComponent("BulletComponent")
@@ -163,6 +179,13 @@ export class BulletComponent extends Component {
     public behavior: IBulletBehavior,
     public lifetime: number = 3,
   ) {
+    super();
+  }
+}
+
+@ECSComponent("NetworkIdentityComponent")
+export class NetworkIdentityComponent extends Component {
+  constructor(public networkId: string) {
     super();
   }
 }

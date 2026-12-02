@@ -3,8 +3,8 @@ import { Component, ECSComponent } from "@esengine/ecs-framework";
 @ECSComponent("TickMovementComponent")
 export class TickMovementComponent extends Component {
   public timer: number = 0;
-  public tickRate = 16 / 3; // 8/3 times per second
-  public tickDistance = 16; // 2 tiles (16 pixels)
+  public tickRate = 16 / 3;
+  public tickDistance = 20;
 
   constructor() {
     super();
@@ -19,10 +19,10 @@ export class ChargeDashComponent extends Component {
   public activationsPerInterval: number = 1;
   public windupTimer: number = 0;
   public windup: number = 1.167;
-  public dashTimer: number = 3;
-  public dash: number = 3;
+  public dashTimer: number = 1.5;
+  public dash: number = 1.5;
   public dashDirection: { x: number; y: number } = { x: 0, y: 0 };
-  public dashSpeed: number = 120;
+  public dashSpeed: number = 320;
 
   constructor() {
     super();

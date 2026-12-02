@@ -1,16 +1,30 @@
 import { EntitySystem, Matcher, Entity } from "@esengine/ecs-framework";
 import { PatrolNearGoal } from "../../pathfinding/goals/PatrolNearGoal.js";
 import { StayInRangeGoal } from "../../pathfinding/goals/StayInRangeGoal.js";
-import { MonsterComponent, TransformComponent, SightComponent, PathfindingComponent, VelocityComponent, PlayerComponent, RandomComponent } from "../components.js";
+import {
+  MonsterComponent,
+  TransformComponent,
+  SightComponent,
+  PathfindingComponent,
+  VelocityComponent,
+  PlayerComponent,
+  RandomComponent,
+} from "../components.js";
 import { IEntitySystem } from "./IEntitySystem.js";
-import { WorldInfo } from "../../schema/MyRoomState.js";
 import { PRNG } from "../../PRNG.js";
 
 export class MonsterAISystem extends EntitySystem implements IEntitySystem {
   public dt: number = 0;
 
-  constructor(private worldId: string) {
-    super(Matcher.all(MonsterComponent, TransformComponent, SightComponent, PathfindingComponent));
+  constructor(private networkEntities: Map<string, Entity>) {
+    super(
+      Matcher.all(
+        MonsterComponent,
+        TransformComponent,
+        SightComponent,
+        PathfindingComponent,
+      ),
+    );
   }
 
   public setDeltaTime(newDt: number) {
@@ -25,32 +39,44 @@ export class MonsterAISystem extends EntitySystem implements IEntitySystem {
       const sight = monster.getComponent(SightComponent)!;
       const path = monster.getComponent(PathfindingComponent);
 
-      if (vel && vel.lengthSqr()>0) sight.direction = Math.atan2(vel.vy,vel.vx);
+      if (vel && vel.lengthSqr() > 0)
+        sight.direction = Math.atan2(vel.vy, vel.vx);
 
-      let seenEntityId: number | undefined = sight.seenEntityIds.length > 0 ? sight.seenEntityIds.values().next().value : undefined;
-      
+      const seenEntityId: string | undefined =
+        sight.seenEntityIds.length > 0
+          ? sight.seenEntityIds.values().next().value
+          : undefined;
+
       if (seenEntityId !== undefined) {
         ai.targetEntityId = seenEntityId;
-        ai.awareness = Math.min(1.0, ai.awareness + (this.dt * 0.5));
+        ai.awareness = Math.min(1.0, ai.awareness + this.dt * 0.5);
       } else {
-        ai.awareness = Math.max(0.0, ai.awareness - (this.dt * 0.02)); 
+        ai.awareness = Math.max(0.0, ai.awareness - this.dt * 0.02);
       }
 
       if (ai.state === "PATROL" && ai.awareness > 0.2) ai.state = "CAUTIOUS";
       if (ai.state === "CAUTIOUS" && ai.awareness >= 1.0) ai.state = "CHASE";
       if (ai.state === "CHASE" && ai.awareness <= 0.0) ai.state = "PATROL";
 
-      if (!ai.currentGoal || ai.currentGoal.isSatisfied(monster, this.scene) || (path && path.stuck)) {
-        if (path)
-          path.stuck = false;
+      const isClient = false;
+      if (isClient) {
+        continue;
+      }
+
+      if (
+        !ai.currentGoal ||
+        ai.currentGoal.isSatisfied(monster, this.scene) ||
+        (path && path.stuck)
+      ) {
+        if (path) path.stuck = false;
 
         if (ai.state === "PATROL") {
           let t = transform;
           let minDist = Infinity;
-          for (const player of monster.scene?.queryAll(PlayerComponent).entities ?? []) {
+          for (const player of monster.scene?.queryAll(PlayerComponent)
+            .entities ?? []) {
             const other_t = player.getComponent(TransformComponent);
-            if (!other_t)
-              continue;
+            if (!other_t) continue;
             const dist = other_t.distanceToTransform(transform);
 
             if (dist < minDist) {
@@ -59,15 +85,28 @@ export class MonsterAISystem extends EntitySystem implements IEntitySystem {
             }
           }
           const random = monster.getComponent(RandomComponent);
-          ai.currentGoal = new PatrolNearGoal(random?.rng ?? new PRNG(0), { x: t.x, y: t.y }, 32, 160);
-
-        } else if ((ai.state === "CAUTIOUS" || ai.state === "CHASE") && ai.targetEntityId !== null && this.scene) {
-          const targetEntity = this.scene.entities.findEntityById(ai.targetEntityId);
+          ai.currentGoal = new PatrolNearGoal(
+            random?.rng ?? new PRNG(0),
+            { x: t.x, y: t.y },
+            32,
+            160,
+          );
+        } else if (
+          (ai.state === "CAUTIOUS" || ai.state === "CHASE") &&
+          ai.targetEntityId !== null &&
+          this.scene
+        ) {
+          const targetEntity = this.networkEntities.get(ai.targetEntityId);
           if (targetEntity) {
             const range = ai.state === "CHASE" ? 16 : 120;
-            ai.currentGoal = new StayInRangeGoal(targetEntity, range, [], 0, true);
+            ai.currentGoal = new StayInRangeGoal(
+              targetEntity,
+              range,
+              [],
+              0,
+              true,
+            );
           }
-
         }
       }
     }

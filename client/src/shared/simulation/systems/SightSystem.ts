@@ -9,7 +9,10 @@ import {
 import { lineIntersectsCircle } from "../../world/utils/mathUtils.js";
 
 export class SightSystem extends EntitySystem {
-  constructor(private worldMap: WorldMap) {
+  constructor(
+    private worldMap: WorldMap,
+    private networkEntities: Map<string, Entity>,
+  ) {
     super(Matcher.all(TransformComponent, SightComponent));
   }
 
@@ -87,7 +90,12 @@ export class SightSystem extends EntitySystem {
 
         // 5. If not blocked, add to seen IDs
         if (!blockedByEntity) {
-          vSight.seenEntityIds.push(target.id);
+          for (const pair of this.networkEntities.entries()) {
+            if (pair[1] === target) {
+              vSight.seenEntityIds.push(pair[0]);
+              break;
+            }
+          }
         }
       }
     }

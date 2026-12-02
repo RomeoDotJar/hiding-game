@@ -92,7 +92,7 @@ export class TickMovementSystem extends EntitySystem implements IEntitySystem {
 
           const dx = targetX - transform.x;
           const dy = targetY - transform.y;
-          const dist = Math.hypot(dx, dy);
+          const dist = Math.max(Math.abs(dx), Math.abs(dy)); // NOT Math.hypot - diagonals don't change the cost
 
           if (dist < tick.tickDistance - coveredDistance) {
             transform.x = targetX;
@@ -115,7 +115,7 @@ export class TickMovementSystem extends EntitySystem implements IEntitySystem {
             ) {
               transform.x += moveX;
             } else {
-              path.path = [];
+              // yeah, no // path.path = [];
             }
 
             if (
@@ -127,13 +127,13 @@ export class TickMovementSystem extends EntitySystem implements IEntitySystem {
             ) {
               transform.y += moveY;
             } else {
-              path.path = [];
+              // yeah, no // path.path = [];
             }
 
             sight.direction = Math.atan2(dy, dx);
-
             break;
           }
+          sight.direction = Math.atan2(dy, dx);
         }
       }
     }

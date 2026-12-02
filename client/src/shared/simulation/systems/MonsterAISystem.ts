@@ -16,7 +16,7 @@ import { PRNG } from "../../PRNG.js";
 export class MonsterAISystem extends EntitySystem implements IEntitySystem {
   public dt: number = 0;
 
-  constructor(private worldId: string) {
+  constructor(private networkEntities: Map<string, Entity>) {
     super(
       Matcher.all(
         MonsterComponent,
@@ -42,7 +42,7 @@ export class MonsterAISystem extends EntitySystem implements IEntitySystem {
       if (vel && vel.lengthSqr() > 0)
         sight.direction = Math.atan2(vel.vy, vel.vx);
 
-      const seenEntityId: number | undefined =
+      const seenEntityId: string | undefined =
         sight.seenEntityIds.length > 0
           ? sight.seenEntityIds.values().next().value
           : undefined;
@@ -57,6 +57,11 @@ export class MonsterAISystem extends EntitySystem implements IEntitySystem {
       if (ai.state === "PATROL" && ai.awareness > 0.2) ai.state = "CAUTIOUS";
       if (ai.state === "CAUTIOUS" && ai.awareness >= 1.0) ai.state = "CHASE";
       if (ai.state === "CHASE" && ai.awareness <= 0.0) ai.state = "PATROL";
+
+      const isClient = true;
+      if (isClient) {
+        continue;
+      }
 
       if (
         !ai.currentGoal ||
@@ -91,9 +96,7 @@ export class MonsterAISystem extends EntitySystem implements IEntitySystem {
           ai.targetEntityId !== null &&
           this.scene
         ) {
-          const targetEntity = this.scene.entities.findEntityById(
-            ai.targetEntityId,
-          );
+          const targetEntity = this.networkEntities.get(ai.targetEntityId);
           if (targetEntity) {
             const range = ai.state === "CHASE" ? 16 : 120;
             ai.currentGoal = new StayInRangeGoal(

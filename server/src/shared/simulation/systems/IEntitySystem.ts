@@ -1,5 +1,5 @@
 export interface IEntitySystem {
-    dt: number;
+  dt: number;
 
-    setDeltaTime(newDt: number): void;
+  setDeltaTime(newDt: number): void;
 }

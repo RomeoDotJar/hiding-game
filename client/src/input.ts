@@ -1,4 +1,7 @@
 import { ButtonState } from "./shared/input/MoveInput";
+import { Joystick } from "./ui/Joystick";
+
+export const joystick = new Joystick();
 
 const TOUCH_FREE_SPACE = 30;
 const keys: Record<string, boolean> = {};
@@ -15,9 +18,6 @@ function processTouch(e: TouchEvent) {
   if (e.type !== "touchend") {
     touchX = e.touches.item(0)?.pageX || touchX;
     touchY = e.touches.item(0)?.pageY || touchY;
-
-    lastSpriteX = -1;
-    lastSpriteY = -1;
 
     holding = true;
   } else {
@@ -66,6 +66,9 @@ export function getMoveX(spriteX?: number, mapX?: number): -1 | 0 | 1 {
 
   if (keys["ArrowLeft"] || keys["KeyA"]) x = -1;
   if (keys["ArrowRight"] || keys["KeyD"]) x = 1;
+
+  if (x === 0 && joystick.x !== 0) x = joystick.x as -1 | 0 | 1;
+
   return x;
 }
 
@@ -88,6 +91,9 @@ export function getMoveY(spriteY?: number, mapY?: number): -1 | 0 | 1 {
 
   if (keys["ArrowUp"] || keys["KeyW"]) y = -1;
   if (keys["ArrowDown"] || keys["KeyS"]) y = 1;
+
+  if (y === 0 && joystick.y !== 0) y = joystick.y as -1 | 0 | 1;
+
   return y;
 }
 

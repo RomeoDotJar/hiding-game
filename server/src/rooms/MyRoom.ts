@@ -1,12 +1,12 @@
 import { Room, Client, CloseCode, type StepContext, Delayed } from "colyseus";
-import { Player, MyRoomState, WorldInfo, GamePhase, InteractableState, ClosetState, ChomperState } from "../shared/schema/MyRoomState.js";
+import { Player, MyRoomState, WorldInfo, GamePhase, InteractableState, ClosetState, ChomperState, MonsterState } from "../shared/schema/MyRoomState.js";
 import { MoveInput } from "../shared/input/MoveInput.js";
 import { TICK_RATE } from "../shared/constants.js";
 import { WorldMap } from "../shared/world/WorldMap.js";
 import { TiledMap, TiledObject } from "../shared/world/TiledMap.js";
 import fs from 'fs';
 import { SimulationEngine } from "../shared/simulation/SimulationEngine.js";
-import { MonsterComponent, SightComponent, TransformComponent, VelocityComponent } from "../shared/simulation/components.js";
+import { MonsterComponent, NetworkIdentityComponent, PathfindingComponent, SightComponent, TransformComponent, VelocityComponent } from "../shared/simulation/components.js";
 import { LoadedMapData, loadMapData } from "../shared/world/utils/load.js";
 import { loadGameplayObjectsToWorldInfo } from "../systems/DataToWorldInfo.js";
 import type { BulletSpawnConfig } from "../shared/simulation/entities/config/BulletSpawnConfig.js";
@@ -15,6 +15,8 @@ import { createChomperMonster } from "../shared/simulation/entities/monsters/cho
 import { ChargeDashComponent } from "../shared/simulation/entities/monsters/chomper/components.js";
 
 export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
+  private entityIdCounter = 0;
+
   private simEngine!: SimulationEngine;
   private gameBoardId: string | null = null;
 
@@ -120,6 +122,13 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     this.clock.setInterval(() => {
       this.measurePingsForAllClients();
     }, 3000);
+
+    // this.clock.setInterval(() => {
+    //   const world = this.simEngine.getWorld(this.gameBoardId);
+    //   if (world) {
+    //     console.log(world.networkEntities.keys());
+    //   }
+    // }, 3000);
 
     this.onMessage("tag_attempt", (client) => {
       const seen = this.rewind.lastSeenBy(client.sessionId);
@@ -237,7 +246,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     this.state.players.set(client.sessionId, newPlayer);
 
     // 2. Add to ECS Engine
-    this.simEngine.createPlayerEntity(targetWorldId, client.sessionId, spawnX, spawnY);
+    const playerEntity = this.simEngine.createPlayerEntity(targetWorldId, client.sessionId, spawnX, spawnY);
   }
 
   onLeave(client: Client, code: CloseCode) {
@@ -332,17 +341,32 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       worldInfo.interactables.forEach((state, entityId) => {
         const entity = world.entities.get(entityId);
         if (!entity) return;
+        
+        const monster = entity.getComponent(MonsterComponent);
+        
+        if (monster) {
+          const mState = state as MonsterState;
+          mState.aiState = monster.state;
 
-        if (state.type === "Chomper") {
-          const mState = state as ChomperState;
-          
+          const path = entity.getComponent(PathfindingComponent);
+          if (path) {
+            if (path.path && path.path.length > 0) {
+              const goal = path.path.at(path.path.length-1);
+              mState.currentTargetX = goal.x;
+              mState.currentTargetY = goal.y;
+            }
+          }
+          mState.currentTargetEntityId = monster.targetEntityId;
+
           const sight = entity.getComponent(SightComponent);
-          const ai = entity.getComponent(MonsterComponent);
-          const dash = entity.getComponent(ChargeDashComponent);
-
           if (sight) mState.direction = sight.direction;
-          if (ai) mState.aiState = ai.state;
-          if (dash) mState.dashState = dash.state;
+          
+          if (state.type === "Chomper") {
+            const cState = state as ChomperState;
+            
+            const dash = entity.getComponent(ChargeDashComponent);
+            if (dash) cState.dashState = dash.state;
+          }
         }
 
         const transform = entity.getComponent(TransformComponent);
@@ -398,11 +422,11 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     }
     
     let spawnPointMonster = this.getSpawnPoint(this.gameBoardId, "MONSTER");
-    const monsterEntity = createChomperMonster(this.simEngine, this.gameBoardId, spawnPointMonster.x, spawnPointMonster.y);
+    const monsterEntity = createChomperMonster(this.simEngine, this.gameBoardId, spawnPointMonster.x, spawnPointMonster.y, "entity_"+this.entityIdCounter++);
     const monsterId = monsterEntity.id.toString();
 
     const mState = new ChomperState();
-    mState.id = monsterId;
+    mState.id = monsterEntity.getComponent(NetworkIdentityComponent).networkId;
     mState.x = spawnPointMonster.x;
     mState.y = spawnPointMonster.y;
     

@@ -31,20 +31,35 @@ export class Player extends Schema {
 export class InteractableState extends Schema {
   @type("string") id: string = "";
   // For the client to know which factory to use
-  @type("string") type: "Door" | "Chest" | "Ritual" | "Closet" | "Chomper" = "Chest";
-  
+  @type("string") type: "Door" | "Chest" | "Ritual" | "Closet" | "Chomper" =
+    "Chest";
+
   @type("number") x: number = 0;
   @type("number") y: number = 0;
 }
 
 export class MonsterState extends InteractableState {
   type = "Chomper" as const;
-  @type("number") direction: number = 0; // In radians 
+  @type("number") direction: number = 0; // In radians
+
+  @type("string") aiState: "PATROL" | "CAUTIOUS" | "CHASE" | "ATTACK" = "PATROL";
+  @type("number") lastKnownPlayerPosX: number | null = null;
+  @type("number") lastKnownPlayerPosY: number | null = null;
+  
+  @type("number") power: number = 1;
+  @type("number") tension: number = 0;
+  @type("number") frustration: number = 0;
+  @type("number") awareness: number = 0;
+
+  @type("number") maxStamina: number = 12;
+  @type("number") stamina: number = 12;
+
+  @type("string") currentTargetEntityId: string = "";
+  @type("number") currentTargetX: number | null = null;
+  @type("number") currentTargetY: number | null = null;
 }
 
 export class ChomperState extends MonsterState {
-  // AI & Ability states (useful for visual effects like flashing red during dash)
-  @type("string") aiState: string = "PATROL";
   @type("string") dashState: string = "READY";
 }
 
@@ -73,10 +88,10 @@ export class WorldInfo extends Schema {
   @type("string") type: string = "Hub"; // "Hub" | "GameBoard"
   @type("string") path: string = ""; // For static GameBoards
   mapData: LoadedMapData = {}; // For heavy procedural GameBoards
-  
+
   @type("number") mapSeed: number = 0; // For light procedural GameBoards
   @type("number") bulletSeed: number = 0; // For procedural GameBoards
-  
+
   @type("number") width: number = 30;
   @type("number") height: number = 30;
 

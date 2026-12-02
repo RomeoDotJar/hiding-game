@@ -1,10 +1,17 @@
 import { EntitySystem, Matcher, Entity } from "@esengine/ecs-framework";
-import { AttributeComponent, PathfindingComponent, TransformComponent, VelocityComponent } from "../components.js";
+import {
+  AttributeComponent,
+  PathfindingComponent,
+  TransformComponent,
+  VelocityComponent,
+} from "../components.js";
 
 export class PathfindingSystem extends EntitySystem {
   public dt: number = 0;
   constructor() {
-    super(Matcher.all(TransformComponent, VelocityComponent, PathfindingComponent));
+    super(
+      Matcher.all(TransformComponent, VelocityComponent, PathfindingComponent),
+    );
   }
 
   protected process(entities: readonly Entity[]): void {
@@ -15,7 +22,8 @@ export class PathfindingSystem extends EntitySystem {
       const attrs = entity.getComponent(AttributeComponent)!.attributes;
 
       if (path.path.length === 0 || path.pathIndex >= path.path.length) {
-        vel.vx = 0; vel.vy = 0;
+        vel.vx = 0;
+        vel.vy = 0;
         continue;
       }
 

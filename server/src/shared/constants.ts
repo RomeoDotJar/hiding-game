@@ -6,4 +6,4 @@ export const PROXY_URL =
 export const LOCAL_URL = "ws://localhost:2567";
 export const USE_LOCALHOST = true;
 
-export const TILEMAP_UPSCALE = 3;
+export const TILEMAP_UPSCALE = 2;

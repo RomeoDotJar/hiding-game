@@ -4,6 +4,7 @@ import {
   VelocityComponent,
   ColliderComponent,
   SightComponent,
+  RandomComponent,
 } from "../components.js";
 import { WorldMap } from "../../world/WorldMap.js";
 import { resolveAxisCollision } from "../SimulationEngine.js";
@@ -42,7 +43,7 @@ export class MovementSystem extends EntitySystem implements IEntitySystem {
       const nextX = transform.x + velocity.vx * dt;
       const nextY = transform.y + velocity.vy * dt;
 
-      if (velocity.lengthSqr() > 0) {
+      if (velocity.lengthSqr() > 1) {
         const sight = entity.getComponent(SightComponent);
         if (sight) {
           sight.direction = Math.atan2(velocity.vy, velocity.vx);
@@ -88,6 +89,17 @@ export class MovementSystem extends EntitySystem implements IEntitySystem {
             }
             if (resultY.collided) {
               dash.dashDirection.y *= -1;
+            }
+            if (collided) {
+              const random = entity.getComponent(RandomComponent);
+              if (random) {
+                let angle = Math.atan2(
+                  dash.dashDirection.y,
+                  dash.dashDirection.x,
+                );
+                angle += 0.5 - random.rng.next();
+                dash.dashDirection = { x: Math.cos(angle), y: Math.sin(angle) };
+              }
             }
           }
         }

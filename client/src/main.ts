@@ -35,6 +35,7 @@ import {
   WorldInfo,
   InteractableState,
   ChomperState,
+  MonsterState,
 } from "./shared/schema/MyRoomState.js";
 import { WorldMap } from "./shared/world/WorldMap.js";
 import { loadMapData } from "./shared/world/utils/load.js";
@@ -63,6 +64,7 @@ import {
 import { LinearBehavior } from "./shared/simulation/entities/bullets/LinearBehavior.js";
 import { BulletSpawnConfig } from "./shared/simulation/entities/config/BulletSpawnConfig.js";
 import { createChomperMonster } from "./shared/simulation/entities/monsters/chomper/factory.js";
+import { GotoGoal } from "./shared/pathfinding/goals/GotoGoal.js";
 
 const debugUI = new DebugUI();
 
@@ -102,10 +104,42 @@ const fogContainer = new Container();
 let fogTexture: Texture;
 let fogSprite: Sprite;
 
+// FILTERS INIT
+const crtFilter = new CRTFilter({ curvature: 10 });
+const rbgSplitFilter = new RGBSplitFilter({
+  red: { x: -5, y: 0 },
+  green: { x: 0, y: 5 },
+});
+const desaturateFilter = new ColorMatrixFilter();
+desaturateFilter.desaturate();
+const darkFilter = new ColorMatrixFilter();
+darkFilter.brightness(0.5, true);
+const blurFilter = new BlurFilter({
+  strength: 2,
+  padding: 2,
+  clipToViewport: true,
+});
+
+let app: Application;
+let zoomScale: number = 1;
+
 const resizeFogSprite = (t: number = 0) => {
+  if (cameraContainer) {
+    const BASE_WIDTH = 850; // The width at which zoom is 1.0
+    const MIN_ZOOM = 0.6; // Don't zoom out further than this
+
+    zoomScale = Math.max(MIN_ZOOM, Math.min(1, window.innerWidth / BASE_WIDTH));
+
+    cameraContainer.scale.set(zoomScale);
+  }
+
+  if (crtFilter) {
+    crtFilter.vignetting = 0.4 * zoomScale * zoomScale;
+  }
+
   if (!fogTexture) return;
-  const width = window.innerWidth;
-  const height = window.innerHeight;
+  const width = window.innerWidth / zoomScale;
+  const height = window.innerHeight / zoomScale;
 
   const targetWidth = width + 150 + ((1 + Math.cos(t / 4000)) * width) / 16;
   const targetHeight = height + 150 + ((1 + Math.sin(t / 3000)) * height) / 16;
@@ -122,22 +156,6 @@ const visionGraphics = visionRenderer.getGraphics();
 visionGraphics.blendMode = "erase";
 
 let copyContainers: Container[] = [];
-
-// FILTERS INIT
-const crtFilter = new CRTFilter({ curvature: 10 });
-const rbgSplitFilter = new RGBSplitFilter({
-  red: { x: -5, y: 0 },
-  green: { x: 0, y: 5 },
-});
-const desaturateFilter = new ColorMatrixFilter();
-desaturateFilter.desaturate();
-const darkFilter = new ColorMatrixFilter();
-darkFilter.brightness(0.5, true);
-const blurFilter = new BlurFilter({
-  strength: 2,
-  padding: 2,
-  clipToViewport: true,
-});
 
 fogContainer.filters = [blurFilter, rbgSplitFilter, darkFilter];
 cameraContainer.filters = [crtFilter];
@@ -242,14 +260,12 @@ async function initGame(app: Application, net: GameNetwork) {
 
   const callbacks = Callbacks.get(room);
 
-  // Map to track all spawned interactables/monsters by their Network ID
-  const interactableEntities = new Map<string, Entity>();
-
   const spawnInteractableEntity = (state: InteractableState) => {
     const world = clientEngine.getWorld(currentWorldId);
     if (!world) return;
 
-    if (interactableEntities.has(state.id)) return;
+    if (world.networkEntities.has(state.id))
+      return world.networkEntities.get(state.id);
 
     let entity: Entity | undefined;
 
@@ -260,24 +276,30 @@ async function initGame(app: Application, net: GameNetwork) {
         currentWorldId,
         chomperState.x,
         chomperState.y,
+        state.id,
       );
     } else {
-      // Generic interactables (Chest, Door, etc.)
-      entity = world.scene.createEntity(`Interactable_${state.id}`);
-      entity.addComponent(new TransformComponent(state.x, state.y));
+      // Generic interactables (Chest, Door, etc.)e
+      entity = clientEngine.createEntity(
+        currentWorldId,
+        `Interactable_${state.id}`,
+        state.id,
+      );
+      const t = entity?.getOrCreateComponent(TransformComponent);
+      if (t) {
+        t.x = state.x;
+        t.y = state.y;
+      }
     }
-
-    if (entity) {
-      interactableEntities.set(state.id, entity);
-    }
+    return entity;
   };
 
   const removeInteractableEntity = (id: string) => {
     const world = clientEngine.getWorld(currentWorldId);
-    const entity = interactableEntities.get(id);
+    const entity = clientEngine.getNetworkEntity(currentWorldId, id);
     if (world && entity) {
+      clientEngine.destroyEntity(currentWorldId, entity);
       world.scene.destroyEntities([entity]);
-      interactableEntities.delete(id);
     }
   };
 
@@ -351,11 +373,6 @@ async function initGame(app: Application, net: GameNetwork) {
       room.state.players.forEach((player, sessionId) =>
         removePlayerEntity(player, sessionId),
       );
-      interactableEntities.forEach((entity) => {
-        const world = clientEngine.getWorld(currentWorldId);
-        if (world) world.scene.destroyEntities([entity]);
-      });
-      interactableEntities.clear();
 
       clientEngine.removeWorld(currentWorldId);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -397,6 +414,15 @@ async function initGame(app: Application, net: GameNetwork) {
   );
   setInterval(updateUptime, 15000);
   updateUptime();
+
+  // setInterval(
+  //   () => {
+  //     const world = clientEngine.getWorld(currentWorldId);
+  //     if (world) {
+  //       console.log(world.networkEntities);
+  //     }
+  //   }, 3000
+  // );
 
   currentWorldId = worldId ?? "";
 
@@ -494,49 +520,86 @@ async function initGame(app: Application, net: GameNetwork) {
     const currentWorldInfo = room.state.worlds.get(currentWorldId);
     if (currentWorldInfo) {
       // Spawn new + Sync existing
-      currentWorldInfo.interactables.forEach((state, id) => {
-        if (!interactableEntities.has(id)) {
-          spawnInteractableEntity(state);
-        }
+      currentWorldInfo.interactables.forEach((state) => {
+        const entity = spawnInteractableEntity(state);
 
-        const entity = interactableEntities.get(id);
         if (!entity) return;
 
         const transform = entity.getComponent(TransformComponent);
         if (transform) {
-          // transform.x += (state.x - transform.x) * 0.0625;
-          // transform.y += (state.y - transform.y) * 0.0625;
+          if (Math.abs(state.x - transform.x) > 32) {
+            transform.x = state.x;
+          }
+          if (Math.abs(state.y - transform.y) > 32) {
+            transform.y = state.y;
+          }
         }
 
-        if (state.type === "Chomper") {
-          const cState = state as ChomperState;
-          const sight = entity.getComponent(SightComponent);
-          if (sight) {
-            sight.direction = cState.direction ?? 0;
+        const ai = entity.getComponent(MonsterComponent);
+        if (ai) {
+          const mState = state as MonsterState;
+
+          if (!ai.currentGoal) {
+            ai.currentGoal = new GotoGoal();
           }
-          const ai = entity.getComponent(MonsterComponent);
-          debugUI.updateField(
-            "ChomperPos",
-            Math.round(cState.x) * TILEMAP_UPSCALE +
-              " " +
-              Math.round(cState.y) * TILEMAP_UPSCALE,
-          );
-          if (ai) {
-            const pos = ai.currentGoal?.getCurrentTarget();
-            if (pos) {
-              debugUI.updateField(
-                "ChomperGoal",
-                Math.round(pos.x) * TILE_WIDTH * TILEMAP_UPSCALE +
-                  " " +
-                  Math.round(pos.y) * TILE_HEIGHT * TILEMAP_UPSCALE,
+
+          const endpoint = ai.currentGoal.getCurrentTarget();
+
+          if (mState.currentTargetX && mState.currentTargetY) {
+            if (
+              !endpoint ||
+              endpoint.x !== mState.currentTargetX ||
+              endpoint.y !== mState.currentTargetY
+            ) {
+              ai.currentGoal = new GotoGoal(
+                mState.currentTargetX,
+                mState.currentTargetY,
               );
             }
+          } else if (mState.currentTargetEntityId) {
+            const targetEntity = world.networkEntities.get(
+              mState.currentTargetEntityId,
+            );
+            if (targetEntity) {
+              const t = targetEntity.getComponent(TransformComponent);
+              if (t) {
+                if (!endpoint || endpoint.x !== t.x || endpoint.y !== t.y) {
+                  ai.currentGoal = new GotoGoal(t.x, t.y);
+                }
+              }
+            }
+          }
+
+          const sight = entity.getComponent(SightComponent);
+          if (sight) {
+            sight.direction = mState.direction ?? sight.direction;
+          }
+
+          const pos = ai.currentGoal?.getCurrentTarget();
+          if (pos) {
+            debugUI.updateField(
+              "ChomperGoal",
+              Math.round(pos.x) * TILE_WIDTH * TILEMAP_UPSCALE +
+                " " +
+                Math.round(pos.y) * TILE_HEIGHT * TILEMAP_UPSCALE,
+            );
+            debugUI.updateField("ChomperState", mState.aiState);
+          }
+
+          if (state.type === "Chomper") {
+            const cState = state as ChomperState;
+            debugUI.updateField(
+              "ChomperPos",
+              Math.round(cState.x) * TILEMAP_UPSCALE +
+                " " +
+                Math.round(cState.y) * TILEMAP_UPSCALE,
+            );
           }
         }
       });
 
       // Remove stale interactables
-      for (const [id] of interactableEntities) {
+      for (const [id] of world.networkEntities.keys()) {
         if (!currentWorldInfo.interactables.has(id)) {
           removeInteractableEntity(id);
         }
@@ -568,9 +631,13 @@ async function initGame(app: Application, net: GameNetwork) {
     const localTransform = localEntity?.getComponent(TransformComponent);
     if (localTransform) {
       cameraContainer.x =
-        window.innerWidth / 2 - localTransform.x * TILEMAP_UPSCALE;
+        window.innerWidth / 2 - localTransform.x * TILEMAP_UPSCALE * zoomScale;
       cameraContainer.y =
-        window.innerHeight / 2 - localTransform.y * TILEMAP_UPSCALE;
+        window.innerHeight / 2 - localTransform.y * TILEMAP_UPSCALE * zoomScale;
+
+      if (isMobile.any) {
+        cameraContainer.y -= 60;
+      }
 
       fogSprite.x = localTransform.x * TILEMAP_UPSCALE - 64;
       fogSprite.y = localTransform.y * TILEMAP_UPSCALE - 64;
@@ -797,7 +864,7 @@ async function loadFromWorldMap(
   if (!tryWorld) clientEngine.createWorld(currentWorldId, worldMap);
   const world = clientEngine.getWorld(currentWorldId)!;
 
-  const renderSystem = new RenderSystem(); //worldMap);
+  const renderSystem = new RenderSystem(worldMap);
   renderSystem.setStage(playerContainer, topEntityContainer);
   world.scene.addSystem(renderSystem);
 
@@ -821,8 +888,8 @@ const FLIP_V = 0x40000000;
 const FLIP_D = 0x20000000;
 
 (async () => {
-  const app = new Application();
-  await app.init({ background: "#1099bb", resizeTo: window });
+  app = new Application();
+  await app.init({ background: "#110011", resizeTo: window });
 
   fogTexture = await Assets.load<Texture>(
     "assets/sprites/vfx/bg/eyesbg_noise.png",

@@ -17,11 +17,17 @@ export class PatrolNearGoal implements PathGoal {
   private currentTarget: { x: number; y: number } | null = null;
 
   constructor(
-    private rng: PRNG,
-    public center: Entity | { x: number; y: number },
+    private rng?: PRNG,
+    public center?: Entity | { x: number; y: number },
     public minDistance: number = 40,
     public maxDistance: number = 180,
   ) {}
+
+  public static of(x: number = 0, y: number = 0) {
+    const goal = new PatrolNearGoal();
+    goal.currentTarget = { x, y };
+    return goal;
+  }
 
   public isSatisfied(monster: Entity): boolean {
     if (!this.currentTarget) return false;
@@ -37,6 +43,7 @@ export class PatrolNearGoal implements PathGoal {
     if (!monster) return null;
     // If we have a target and haven't reached it, keep going
     if (this.currentTarget) return this.currentTarget;
+    if (!this.center || !this.rng) return null;
 
     // Otherwise, pick a new random point within the ring
     let centerX = 0,

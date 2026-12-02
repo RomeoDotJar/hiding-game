@@ -1,19 +1,29 @@
 import { EntitySystem, Matcher, Entity } from "@esengine/ecs-framework";
-import { TransformComponent, ColliderComponent, BulletComponent, PlayerComponent, AttributeComponent } from "../components.js";
+import {
+  TransformComponent,
+  ColliderComponent,
+  BulletComponent,
+  PlayerComponent,
+  AttributeComponent,
+} from "../components.js";
 
 export class BulletSystem extends EntitySystem {
   public dt: number = 0;
 
   // We use a callback so the system doesn't need to know about Colyseus or UI
   constructor(
-    private onHit: (bullet: Entity, target: Entity, damage: number) => void
+    private onHit: (bullet: Entity, target: Entity, damage: number) => void,
   ) {
     super(Matcher.all(TransformComponent, ColliderComponent, BulletComponent));
   }
 
   protected process(bullets: readonly Entity[]): void {
     // Query all potential targets in the scene (players, and eventually monsters)
-    const targets = this.scene?.queryAll(TransformComponent, ColliderComponent, PlayerComponent);
+    const targets = this.scene?.queryAll(
+      TransformComponent,
+      ColliderComponent,
+      PlayerComponent,
+    );
 
     for (const bullet of bullets) {
       const bTransform = bullet.getComponent(TransformComponent)!;
@@ -43,7 +53,11 @@ export class BulletSystem extends EntitySystem {
         // Circle vs Circle collision
         if (distance < tCollider.radius + bCollider.radius) {
           // Trigger the callback
-          this.onHit(bullet, target, tAttribute.attributes.get("damage")?.current ?? 1);
+          this.onHit(
+            bullet,
+            target,
+            tAttribute.attributes.get("damage")?.current ?? 1,
+          );
           hasHit = true;
           break; // Bullet can only hit one target
         }

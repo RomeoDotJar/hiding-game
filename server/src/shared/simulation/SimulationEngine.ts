@@ -17,6 +17,7 @@ import {
   AttributeComponent,
   BulletComponent,
   RandomComponent,
+  NetworkIdentityComponent,
 } from "./components.js";
 import { TILE_HEIGHT, TILE_WIDTH } from "../world/MapGeometry.js";
 import { GeneratedGameplayObject as GameplayObject } from "../world/generation/types/GameplayTypes.js";
@@ -28,10 +29,10 @@ import {
 import { Bullet } from "./entities/Bullet.js";
 import { IBulletBehavior } from "./entities/bullets/IBulletBehavior.js";
 import { PRNG } from "../PRNG.js";
-import { ChargeDashSystem } from "./systems/monster/chomper/ChargeDashSystem.js";
 import { TickMovementSystem } from "./systems/monster/chomper/TickMovementSystem.js";
 import { IEntitySystem } from "./systems/IEntitySystem.js";
 import { MonsterAISystem } from "./systems/MonsterAISystem.js";
+import { SightSystem } from "./systems/SightSystem.js";
 
 // Renamed to SimWorld to avoid clashing with ESEngine's World class
 export interface SimWorld {
@@ -41,6 +42,7 @@ export interface SimWorld {
   worldMap: WorldMap;
   playerEntities: Map<string, Entity>;
   entities: Map<string, Entity>;
+  networkEntities: Map<string, Entity>;
   movementSystem: MovementSystem;
 }
 
@@ -63,10 +65,6 @@ export class SimulationEngine {
     const scene = new Scene();
     const movementSystem = new MovementSystem(worldMap);
     scene.addSystem(movementSystem);
-    scene.addSystem(new MonsterAISystem(worldId));
-    
-    scene.addSystem(new TickMovementSystem(worldMap));
-    scene.addSystem(new ChargeDashSystem());
 
     // 4. Register the scene with the engine World
     engineWorld.createScene("main", scene);
@@ -83,8 +81,13 @@ export class SimulationEngine {
       worldMap,
       playerEntities: new Map(),
       entities: new Map(),
+      networkEntities: new Map(),
       movementSystem,
     };
+    
+    scene.addSystem(new SightSystem(worldMap, simWorld.networkEntities));
+    scene.addSystem(new MonsterAISystem(simWorld.networkEntities));
+    scene.addSystem(new TickMovementSystem(worldMap));
 
     this.worlds.set(worldId, simWorld);
     return simWorld;
@@ -93,6 +96,8 @@ export class SimulationEngine {
   public removeWorld(worldId: string) {
     const simWorld = this.worlds.get(worldId);
     if (simWorld) {
+      this.destroyEntities(worldId);
+
       // Cleanly shut down the engine world to free memory and stop updates
       simWorld.engineWorld.stop();
       simWorld.engineWorld.destroy();
@@ -122,7 +127,7 @@ export class SimulationEngine {
       const pixelY =
         (obj.position.y + (obj.footprint?.height ?? 1) / 2) * TILE_HEIGHT;
 
-      const entity = this.createEntity(worldId, `${obj.kind}_${obj.id}`);
+      const entity = this.createEntity(worldId, `${obj.kind}_${obj.id}`, "obj_"+obj.id.toString());
       if (!entity) continue;
 
       world.entities.set(obj.id.toString(), entity);
@@ -155,18 +160,26 @@ export class SimulationEngine {
   /**
    * Generic method to create ANY entity in a specific world.
    */
-  public spawnCount = 0; 
-  public createEntity(worldId: string, name: string = "Entity"): Entity | undefined {
+  public spawnCount = 0;
+  public createEntity(
+    worldId: string,
+    name: string = "Entity",
+    networkId: string = name,
+  ): Entity | undefined {
     this.spawnCount++;
     const world = this.worlds.get(worldId);
 
-    if (!world)
-      return ;
+    if (!world) return;
 
     const e = world.scene.createEntity(name);
-    console.log(e.name, PRNG.hashString((this.getWorld(worldId)?.id ?? "") + e.name));
-    e.addComponent(new RandomComponent(new PRNG(PRNG.hashString((this.getWorld(worldId)?.id ?? "") + e.name))));
 
+    e.addComponent(
+      new RandomComponent(
+        new PRNG(PRNG.hashString((this.getWorld(worldId)?.id ?? "") + e.name)),
+      ),
+    );
+
+    this.registerNetworkEntity(worldId, networkId, e);
     return e;
   }
 
@@ -178,12 +191,13 @@ export class SimulationEngine {
   ): Entity | undefined {
     const world = this.worlds.get(worldId);
 
-    const e = this.createEntity(worldId, "Player_" + name);
-    if (!e)
-      return;
+    const e = this.createEntity(worldId, "Player_" + name, "player_"+name);
+    if (!e) return;
     e.addComponent(new TransformComponent(x, y));
     e.addComponent(new VelocityComponent(0, 0));
-    e.addComponent(new ColliderComponent(2, DEFAULT_PLAYER_COLLISIONS, true, true));
+    e.addComponent(
+      new ColliderComponent(2, DEFAULT_PLAYER_COLLISIONS, true, true),
+    );
     e.addComponent(new PlayerComponent());
     e.addComponent(new SightComponent(120, 360, 0));
 
@@ -205,16 +219,15 @@ export class SimulationEngine {
     worldId: string,
     name: string = "Unnamed",
     behavior: IBulletBehavior,
-    seed: number
+    seed: number,
   ): Bullet | undefined {
-    const e = this.createEntity(worldId, "Bullet_" + name);
+    const e = this.createEntity(worldId, "Bullet_" + name, "bullet_"+seed);
 
-    if (!e)
-      return;
+    if (!e) return;
     e.addComponent(new ColliderComponent(2, DEFAULT_BULLET_COLLISIONS));
     e.addComponent(new BulletComponent(behavior)); // true = destroyOnWall
     e.addComponent(new AttributeComponent({ damage: 10, speed: 80 }));
-    
+
     const rng = new PRNG(PRNG.hashString(e.name) ^ seed);
     console.log(e.name, PRNG.hashString(e.name) ^ seed);
     behavior.init(e, rng);
@@ -229,18 +242,31 @@ export class SimulationEngine {
     const world = this.worlds.get(worldId);
     if (!world) return;
 
-    // Kept your local fix: only destroyEntities exists
     world.scene.destroyEntities([entity]);
+    const networkId = entity.getComponent(NetworkIdentityComponent)?.networkId;
+    if (networkId)
+      world.networkEntities.delete(networkId);
   }
 
   /**
    * Generic method to destroy ANY entities in a specific world.
    */
-  public destroyEntities(worldId: string, entities: Array<Entity>) {
+  public destroyEntities(worldId: string, entities?: Array<Entity>) {
     const world = this.worlds.get(worldId);
     if (!world) return;
+    if (!entities) {
+      entities = [];
+      for (const ent of world.networkEntities.values()) {
+        entities.push(ent);
+      }
+    }
 
     world.scene.destroyEntities(entities);
+    for (const entity of entities) {
+      const networkId = entity.getComponent(NetworkIdentityComponent)?.networkId;
+      if (networkId)
+        world.networkEntities.delete(networkId);
+    }
   }
 
   public removePlayer(worldId: string, sessionId: string) {
@@ -284,6 +310,19 @@ export class SimulationEngine {
     // This updates all active worlds and their scenes in isolation.
     this.worldManager.updateAll();
   }
+
+  public registerNetworkEntity(worldId: string, networkId: string, entity: Entity) {
+    const world = this.worlds.get(worldId);
+    if (!world) return;
+    
+    entity.addComponent(new NetworkIdentityComponent(networkId));
+    
+    world.networkEntities.set(networkId, entity);
+  }
+
+  public getNetworkEntity(worldId: string, networkId: string): Entity | undefined {
+    return this.worlds.get(worldId)?.networkEntities.get(networkId);
+  }
 }
 
 /**
@@ -296,14 +335,14 @@ export function resolveAxisCollision(
   otherPos: number,
   radius: number,
   isXAxis: boolean,
-): {coord: number, collided: boolean} {
+): { coord: number; collided: boolean } {
   const checkCollision = (pos: number) =>
     isXAxis
       ? worldMap.checkCircleCollision(pos, otherPos, radius)
       : worldMap.checkCircleCollision(otherPos, pos, radius);
 
-  if (!checkCollision(endPos)) return {coord:endPos, collided:false};
-  if (checkCollision(startPos)) return {coord:endPos, collided:false}; // Escape if somehow stuck
+  if (!checkCollision(endPos)) return { coord: endPos, collided: false };
+  if (checkCollision(startPos)) return { coord: endPos, collided: false }; // Escape if somehow stuck
 
   let valid = startPos;
   let invalid = endPos;
@@ -316,5 +355,5 @@ export function resolveAxisCollision(
       valid = mid;
     }
   }
-  return {coord:valid, collided:true};
+  return { coord: valid, collided: true };
 }

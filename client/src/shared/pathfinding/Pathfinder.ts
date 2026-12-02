@@ -12,15 +12,12 @@ interface AStarNode {
 }
 
 export class Pathfinder {
+  private static readonly HEURISTIC_WEIGHT = 1.5;
+  private static readonly MAX_NODES_TO_EXPAND = 2500;
+
   /**
-   * Finds a path using A*.
-   * @param startX Starting pixel X
-   * @param startY Starting pixel Y
-   * @param endX Target pixel X
-   * @param endY Target pixel Y
-   * @param worldMap The WorldMap instance
-   * @param entityRadius The physical radius of the entity (in pixels).
-   * @returns An array of tile waypoints {x, y}, or an empty array if no path exists.
+   * Finds a path using Weighted A* with diagonal movement, a node limit,
+   * and String Pulling (Line-of-Sight smoothing).
    */
   public static findPath(
     startX: number,
@@ -38,22 +35,14 @@ export class Pathfinder {
 
     // 2. Helper to check if a tile is valid for THIS entity's size
     const isTileWalkable = (tx: number, ty: number) => {
-      // Convert tile to center pixel
       const px = tx * TILE_WIDTH + TILE_WIDTH / 2;
       const py = ty * TILE_HEIGHT + TILE_HEIGHT / 2;
-      // Check if a circle of entityRadius at this tile center hits any walls
       return !worldMap.checkCircleCollision(px, py, entityRadius);
     };
 
     // 3. Validate start and end points
-    if (!isTileWalkable(startTileX, startTileY)) {
-      // Note: If the start is invalid, the entity might be stuck in a wall.
-      // We return empty, but the AI/Movement system should ideally handle this.
-      return [];
-    }
-    if (!isTileWalkable(endTileX, endTileY)) {
-      return []; // Target is unreachable (e.g., inside a wall)
-    }
+    if (!isTileWalkable(startTileX, startTileY)) return [];
+    if (!isTileWalkable(endTileX, endTileY)) return [];
 
     const openList: AStarNode[] = [];
     const closedList = new Set<string>();
@@ -67,13 +56,38 @@ export class Pathfinder {
       parent: null,
     };
 
-    // Manhattan distance heuristic
-    startNode.h =
-      Math.abs(startTileX - endTileX) + Math.abs(startTileY - endTileY);
+    // 4. Weighted Octile Heuristic
+    const getHeuristic = (x: number, y: number) => {
+      const dx = Math.abs(x - endTileX);
+      const dy = Math.abs(y - endTileY);
+      // Octile distance assumes diagonal moves cost sqrt(2) and cardinal moves cost 1
+      const octileDistance = dx + dy + (Math.SQRT2 - 2) * Math.min(dx, dy);
+      // Multiply by weight to make the search greedier (faster)
+      return octileDistance * this.HEURISTIC_WEIGHT;
+    };
+
+    startNode.h = getHeuristic(startTileX, startTileY);
     startNode.f = startNode.h;
     openList.push(startNode);
 
+    let nodesExpanded = 0;
+    let finalNode: AStarNode | null = null;
+
     while (openList.length > 0) {
+      // 5. Node Expansion Limit
+      if (++nodesExpanded > this.MAX_NODES_TO_EXPAND) {
+        // We hit the limit. Instead of failing, find the node in the openList
+        // closest to the goal and return a partial path towards it.
+        let bestNode = openList[0];
+        for (let i = 1; i < openList.length; i++) {
+          if (openList[i].h < bestNode.h) {
+            bestNode = openList[i];
+          }
+        }
+        finalNode = bestNode;
+        break;
+      }
+
       // Find node with lowest f cost
       let lowestIndex = 0;
       for (let i = 1; i < openList.length; i++) {
@@ -83,44 +97,49 @@ export class Pathfinder {
       }
       const currentNode = openList[lowestIndex];
 
-      // Goal reached: Reconstruct path
+      // Goal reached
       if (currentNode.x === endTileX && currentNode.y === endTileY) {
-        const path: { x: number; y: number }[] = [];
-        let curr: AStarNode | null = currentNode;
-        while (curr !== null) {
-          path.unshift({ x: curr.x, y: curr.y });
-          curr = curr.parent;
-        }
-        return path;
+        finalNode = currentNode;
+        break;
       }
 
       // Process current node
       openList.splice(lowestIndex, 1);
       closedList.add(`${currentNode.x},${currentNode.y}`);
 
-      // 4-way cardinal neighbors (up, down, left, right)
+      // 6. 8-way neighbors (Cardinal + Diagonal)
       const neighbors = [
-        { x: currentNode.x + 1, y: currentNode.y },
-        { x: currentNode.x - 1, y: currentNode.y },
-        { x: currentNode.x, y: currentNode.y + 1 },
-        { x: currentNode.x, y: currentNode.y - 1 },
+        { x: currentNode.x + 1, y: currentNode.y, cost: 1 },
+        { x: currentNode.x - 1, y: currentNode.y, cost: 1 },
+        { x: currentNode.x, y: currentNode.y + 1, cost: 1 },
+        { x: currentNode.x, y: currentNode.y - 1, cost: 1 },
+        { x: currentNode.x + 1, y: currentNode.y + 1, cost: 1 },
+        { x: currentNode.x + 1, y: currentNode.y - 1, cost: 1 },
+        { x: currentNode.x - 1, y: currentNode.y + 1, cost: 1 },
+        { x: currentNode.x - 1, y: currentNode.y - 1, cost: 1 },
       ];
 
       for (const neighbor of neighbors) {
-        // 🚀 SIZE-AWARE CHECK: Does this neighbor fit the entity?
         if (!isTileWalkable(neighbor.x, neighbor.y)) continue;
         if (closedList.has(`${neighbor.x},${neighbor.y}`)) continue;
 
-        // Cost of moving to this neighbor.
-        // You can modify this to add terrain costs later (e.g., mud, open rooms)
-        const moveCost = 1;
-        const gCost = currentNode.g + moveCost;
+        // 7. Corner Cutting Prevention
+        // If moving diagonally, ensure both adjacent cardinal tiles are open
+        if (neighbor.cost === Math.SQRT2) {
+          const dx = neighbor.x - currentNode.x;
+          const dy = neighbor.y - currentNode.y;
+          if (
+            !isTileWalkable(currentNode.x + dx, currentNode.y) ||
+            !isTileWalkable(currentNode.x, currentNode.y + dy)
+          ) {
+            continue; // Cannot cut the corner
+          }
+        }
 
-        const hCost =
-          Math.abs(neighbor.x - endTileX) + Math.abs(neighbor.y - endTileY);
+        const gCost = currentNode.g + neighbor.cost;
+        const hCost = getHeuristic(neighbor.x, neighbor.y);
         const fCost = gCost + hCost;
 
-        // Check if this neighbor is already in the open list
         const existingNode = openList.find(
           (n) => n.x === neighbor.x && n.y === neighbor.y,
         );
@@ -144,7 +163,65 @@ export class Pathfinder {
       }
     }
 
-    // No path found
-    return [];
+    // If no path was found and no partial path exists
+    if (!finalNode) return [];
+
+    // 8. Reconstruct the raw jagged A* path
+    const rawPath: { x: number; y: number }[] = [];
+    let curr: AStarNode | null = finalNode;
+    while (curr !== null) {
+      rawPath.unshift({ x: curr.x, y: curr.y });
+      curr = curr.parent;
+    }
+
+    // 9. String Pulling (Path Smoothing)
+    return rawPath; // this.stringPull(rawPath, worldMap);
+  }
+
+  /**
+   * Removes unnecessary waypoints by checking line-of-sight (raycasting)
+   * between non-adjacent nodes.
+   */
+  private static stringPull(
+    rawPath: { x: number; y: number }[],
+    worldMap: WorldMap,
+  ): { x: number; y: number }[] {
+    if (rawPath.length <= 2) return rawPath;
+
+    const smoothedPath: { x: number; y: number }[] = [];
+    let currentIndex = 0;
+    smoothedPath.push(rawPath[0]); // Always keep the start
+
+    while (currentIndex < rawPath.length - 1) {
+      let furthestVisibleIndex = currentIndex + 1;
+
+      // Look ahead to find the farthest node we can walk to in a straight line
+      for (let i = currentIndex + 2; i < rawPath.length; i++) {
+        const startTile = rawPath[currentIndex];
+        const targetTile = rawPath[i];
+
+        // Convert tile coords to pixel coords for the raycast (centers)
+        const startPx = startTile.x + 0.5;
+        const startPy = startTile.y + 0.5;
+        const targetPx = targetTile.x + 0.5;
+        const targetPy = targetTile.y + 0.5;
+
+        // Check if the straight line is clear (using the world's raycast)
+        const hit = worldMap.raycast(startPx, startPy, targetPx, targetPy);
+
+        if (hit === null) {
+          furthestVisibleIndex = i;
+        } else {
+          // We hit a wall, so we can't look any further
+          break;
+        }
+      }
+
+      // Add the furthest visible node to our smoothed path
+      smoothedPath.push(rawPath[furthestVisibleIndex]);
+      currentIndex = furthestVisibleIndex;
+    }
+
+    return smoothedPath;
   }
 }

@@ -119,7 +119,7 @@ export class SightComponent extends Component {
     public range: number = 80, // In pixels
     public angle: number = 90, // In degrees
     public direction: number = 0, // In radians
-    public seenEntityIds: number[] = [],
+    public seenEntityIds: string[] = [],
   ) {
     super();
   }
@@ -137,10 +137,17 @@ export class PlayerComponent extends Component {
 export class MonsterComponent extends Component {
   constructor(
     public state: "PATROL" | "CAUTIOUS" | "CHASE" | "ATTACK" = "PATROL",
-    public targetEntityId: number | null = null,
+    public targetEntityId: string | null = null,
     public lastKnownPlayerPos: { x: number; y: number } | null = null,
-    public power: number = 1, // Scales with global power meter
-    public awareness: number = 0, // 0 to 1
+
+    public power: number = 1, // Rises as the round goes on
+    public tension: number = 0, // Rises as the round goes on but drops whenever a chase is started
+    public frustration: number = 0, // Rises as chases go on but drops whenever damage is dealt successfully
+    public awareness: number = 0, // Rises as a player is being seen
+
+    public maxStamina: number = 12, // Depletes at a rate of 1/sec during chases, refills passively
+    public stamina: number = maxStamina, // Depletes at a rate of 1/sec during chases, refills passively
+
     public currentGoal: PathGoal | null = null,
   ) {
     super();
@@ -172,6 +179,13 @@ export class BulletComponent extends Component {
     public behavior: IBulletBehavior,
     public lifetime: number = 3,
   ) {
+    super();
+  }
+}
+
+@ECSComponent("NetworkIdentityComponent")
+export class NetworkIdentityComponent extends Component {
+  constructor(public networkId: string) {
     super();
   }
 }

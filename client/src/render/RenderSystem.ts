@@ -8,13 +8,16 @@ import {
   SightComponent,
   TransformComponent,
 } from "../shared/simulation/components.js";
+import { TILE_HEIGHT, TILE_WIDTH } from "../shared/world/MapGeometry.js";
+import { Pathfinder } from "../shared/pathfinding/Pathfinder.js";
+import { WorldMap } from "../shared/world/WorldMap.js";
 
 export class RenderSystem extends EntitySystem {
   private container: Container | undefined;
   private containerTop: Container | undefined;
   private sprites: Map<Entity, Graphics> = new Map();
 
-  constructor() {
+  constructor(private worldMap: WorldMap) {
     super(Matcher.all(TransformComponent));
   }
 
@@ -62,7 +65,7 @@ export class RenderSystem extends EntitySystem {
 
           sprite.addChild(rotator);
           sprite.addChild(label);
-          sprite.rect(-10, -10, 20, 20).fill(0x00ff00);
+          sprite.rect(-7, -7, 14, 14).fill(0x00ff00);
         } else if (bullet) {
           sprite.circle(0, 0, 8).fill(0xffaaaa);
         } else if (monster && entity.name) {
@@ -71,10 +74,10 @@ export class RenderSystem extends EntitySystem {
             rotator.rect(0, -1, 40, 2).fill(0xffff00);
             rotator.label = "Rotator";
 
-            // const liner = new Graphics();
-            // liner.rect(0,-1,1,2).fill(0x0000ff);
-            // liner.label = "DebugLiner";
-            // sprite.addChild(liner);
+            const liner = new Graphics();
+            liner.rect(0, -1, 1, 2).fill(0x0000ff);
+            liner.label = "DebugLiner";
+            sprite.addChild(liner);
 
             rotator.poly([9, -6, 12, -9, 15, -6, 12, -3]).fill(0x000000);
             rotator.poly([9, 6, 12, 9, 15, 6, 12, 3]).fill(0x000000);
@@ -104,35 +107,46 @@ export class RenderSystem extends EntitySystem {
         }
       }
 
-      // const monster = entity.getComponent(MonsterComponent)
-      // if (monster && entity.name && entity.name.startsWith("Chomper")) {
-      //   const liner = sprite.getChildByLabel("DebugLiner");
-      //   if (liner) {
-      //     const target = monster.currentGoal?.getCurrentTarget();
-      //     if (target) {
-      //       const targetOrig = { x: target.x, y: target.y };
-      //       target.x *= TILE_WIDTH * TILEMAP_UPSCALE;
-      //       target.y *= TILE_HEIGHT * TILEMAP_UPSCALE;
+      const monster = entity.getComponent(MonsterComponent);
+      if (monster && entity.name && entity.name.startsWith("Chomper")) {
+        const liner = sprite.getChildByLabel("DebugLiner");
+        if (liner) {
+          const target = monster.currentGoal?.getCurrentTarget();
+          if (target) {
+            const targetOrig = { x: target.x, y: target.y };
+            target.x *= TILE_WIDTH * TILEMAP_UPSCALE;
+            target.y *= TILE_HEIGHT * TILEMAP_UPSCALE;
 
-      //       const delX = target.x-sprite.x;
-      //       const delY = target.y-sprite.y;
+            const delX = target.x - sprite.x;
+            const delY = target.y - sprite.y;
 
-      //       liner.rotation = Math.atan2(delY, delX);
-      //       liner.scale.x = Math.sqrt(delX*delX+delY*delY);
+            liner.rotation = Math.atan2(delY, delX);
+            liner.scale.x = Math.sqrt(delX * delX + delY * delY);
 
-      //       const arr: {x:number,y:number}[] = Pathfinder.findPath(transform.x,transform.y,targetOrig.x*TILE_WIDTH,targetOrig.y*TILE_HEIGHT,this.worldMap,1);
+            const arr: { x: number; y: number }[] = Pathfinder.findPath(
+              transform.x,
+              transform.y,
+              targetOrig.x * TILE_WIDTH,
+              targetOrig.y * TILE_HEIGHT,
+              this.worldMap,
+              1,
+            );
 
-      //       const layer = new Graphics();
-      //       for (const point of arr) {
-      //         point.x *= TILE_WIDTH * TILEMAP_UPSCALE;
-      //         point.y *= TILE_HEIGHT * TILEMAP_UPSCALE;
-      //         layer.addChild(new Graphics().rect(point.x-2,point.y-2,4,4).fill(0xffffff));
-      //       }
-      //       this.containerTop?.addChild(layer);
-      //       setTimeout(() => layer.destroy({children: true}), 50);
-      //     }
-      //   }
-      // }
+            const layer = new Graphics();
+            for (const point of arr) {
+              point.x *= TILE_WIDTH * TILEMAP_UPSCALE;
+              point.y *= TILE_HEIGHT * TILEMAP_UPSCALE;
+              layer.addChild(
+                new Graphics()
+                  .rect(point.x - 2, point.y - 2, 4, 4)
+                  .fill(0xffffff),
+              );
+            }
+            this.containerTop?.addChild(layer);
+            setTimeout(() => layer.destroy({ children: true }), 50);
+          }
+        }
+      }
     }
 
     for (const [entity, sprite] of this.sprites) {

@@ -18,3 +18,7 @@ export interface PathGoal {
   // The time (in seconds) before the goal recalculates its target (to prevent A* spam)
   repathInterval: number;
 }
+
+export interface SettablePathGoal extends PathGoal {
+  setTargetPosition(x: number, y: number): void;
+}
