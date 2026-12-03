@@ -95,9 +95,26 @@ export class DoorComponent extends Component {
 @ECSComponent("StatusEffectComponent")
 export class StatusEffectComponent extends Component {
   public effects: Map<string, IStatusEffect> = new Map();
+  inflictCount = 0;
 
-  public addEffect(effect: IStatusEffect) {
-    this.effects.set(effect.name, effect);
+  public addEffect(attrComp: AttributeComponent, effect: IStatusEffect) {
+    while (this.effects.get(effect.name + this.inflictCount))
+      this.inflictCount++;
+    const name = effect.name + this.inflictCount;
+    this.effects.set(name, effect);
+
+    effect.inflict(attrComp, effect.potency);
+  }
+
+  public deleteEffect(attrComp: AttributeComponent, name: string) {
+    this.effects.get(name)?.expire(attrComp);
+    this.effects.delete(name);
+  }
+
+  public getEffectByLabel(label: string): IStatusEffect | undefined {
+    for (const effect of this.effects.values()) {
+      if (effect.label === label) return effect;
+    }
   }
 }
 

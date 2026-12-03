@@ -14,5 +14,4 @@ export const DEFAULT_COLLISIONS = cl.Wall | cl.Monster | cl.Interactable;
 export const DEFAULT_PLAYER_COLLISIONS =
   cl.Wall | cl.Monster | cl.Bullet | cl.Interactable;
 export const DEFAULT_MONSTER_COLLISIONS = cl.Wall | cl.Player | cl.Interactable;
-export const DEFAULT_BULLET_COLLISIONS =
-  cl.Wall | cl.Player | cl.Monster | cl.Interactable;
+export const DEFAULT_BULLET_COLLISIONS = cl.Player;

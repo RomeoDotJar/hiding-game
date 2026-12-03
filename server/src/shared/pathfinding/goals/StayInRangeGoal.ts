@@ -1,8 +1,9 @@
 import { Entity } from "@esengine/ecs-framework";
 import type { PathGoal } from "../PathGoal.js";
-import { TransformComponent } from "../../simulation/components.js";
+import { TransformComponent, VelocityComponent } from "../../simulation/components.js";
 import { WorldMap } from "../../world/WorldMap.js";
 import { findClosestWalkableTile } from "./utils.js";
+import { TILE_HEIGHT, TILE_WIDTH } from "../../world/MapGeometry.js";
 
 // ---------------------------------------------------------
 // GOAL 1: Stay in Entity Range
@@ -21,7 +22,11 @@ export class StayInRangeGoal implements PathGoal {
 
   public isSatisfied(monster: Entity): boolean {
     const mTransform = monster.getComponent(TransformComponent)!;
+    if (!this.target)
+      return true;
     const tTransform = this.target.getComponent(TransformComponent)!;
+    if (!tTransform)
+      return true;
     const dist = Math.hypot(
       mTransform.x - tTransform.x,
       mTransform.y - tTransform.y,
@@ -32,13 +37,21 @@ export class StayInRangeGoal implements PathGoal {
   public getTargetPosition(monster: Entity, worldMap: WorldMap) {
     const mTransform = monster.getComponent(TransformComponent)!;
     const tTransform = this.target.getComponent(TransformComponent)!;
+    const tVelocity = this.target.getComponent(VelocityComponent);
 
     // If we need to make eye contact, path directly to a spot near the target
     if (this.tryToMakeEyeContact) {
+      const endpointX = tTransform.x;
+      const endpointY = tTransform.y;
+      const targetVelX = (tVelocity?.vx ?? 0) * 1.5;
+      const targetVelY = (tVelocity?.vy ?? 0) * 1.5;
+
+      const raycast = worldMap.raycast(endpointX, endpointY, endpointX+targetVelX, endpointY+targetVelY);
+      
       return findClosestWalkableTile(
         worldMap,
-        tTransform.x / 8,
-        tTransform.y / 8,
+        (raycast?.x ?? (endpointX + targetVelX)) / TILE_WIDTH,
+        (raycast?.y ?? (endpointY + targetVelY)) / TILE_HEIGHT,
       );
     }
 

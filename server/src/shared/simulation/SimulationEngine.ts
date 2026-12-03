@@ -4,6 +4,7 @@ import {
   World as ESEngineWorld,
   Scene,
   Entity,
+  ComponentType,
 } from "@esengine/ecs-framework";
 import { WorldMap } from "../world/WorldMap.js";
 import {
@@ -18,6 +19,8 @@ import {
   BulletComponent,
   RandomComponent,
   NetworkIdentityComponent,
+  MonsterComponent,
+  StatusEffectComponent,
 } from "./components.js";
 import { TILE_HEIGHT, TILE_WIDTH } from "../world/MapGeometry.js";
 import { GeneratedGameplayObject as GameplayObject } from "../world/generation/types/GameplayTypes.js";
@@ -33,6 +36,12 @@ import { TickMovementSystem } from "./systems/monster/chomper/TickMovementSystem
 import { IEntitySystem } from "./systems/IEntitySystem.js";
 import { MonsterAISystem } from "./systems/MonsterAISystem.js";
 import { SightSystem } from "./systems/SightSystem.js";
+import { IS_CLIENT } from "../../constants.js";
+import { StatusEffectSystem } from "./systems/StatusEffectSystem.js";
+import { SpeedEffect } from "./effects/SpeedEffect.js";
+import { Modifier } from "./attributes/Modifier.js";
+import { MyRoomState } from "../schema/MyRoomState.js";
+import { Room } from "@colyseus/sdk";
 
 // Renamed to SimWorld to avoid clashing with ESEngine's World class
 export interface SimWorld {
@@ -50,28 +59,27 @@ export class SimulationEngine {
   private worlds: Map<string, SimWorld> = new Map();
   private worldManager: WorldManager;
 
+  public collisionHandlers: ((world: SimWorld, toucher: Entity, touched: Entity)=>void)[] = [];
+
   constructor() {
-    // 1. Initialize Core once (required for global services)
     Core.create();
 
-    // 2. Initialize the WorldManager for multi-world isolation
     this.worldManager = new WorldManager();
   }
 
   public createWorld(worldId: string, worldMap: WorldMap): SimWorld {
-    // 3. Create an isolated World in the manager
     const engineWorld = this.worldManager.createWorld(worldId);
 
     const scene = new Scene();
     const movementSystem = new MovementSystem(worldMap);
     scene.addSystem(movementSystem);
 
-    // 4. Register the scene with the engine World
+    // Register the scene with the engine World
     engineWorld.createScene("main", scene);
 
     engineWorld.setSceneActive("main", true);
 
-    // 5. Start the World so its systems begin updating automatically
+    // Start the World so its systems begin updating automatically
     engineWorld.start();
 
     const simWorld: SimWorld = {
@@ -84,13 +92,87 @@ export class SimulationEngine {
       networkEntities: new Map(),
       movementSystem,
     };
-    
+
+    movementSystem.setCallback((toucher: Entity, touched: Entity) => {
+      if (!IS_CLIENT)
+        return;
+
+      for (const handler of this.collisionHandlers) {
+        handler(simWorld, toucher, touched);
+      }
+
+      const t0 = touched.getComponent(TransformComponent);
+      const v0 = touched.getComponent(VelocityComponent);
+      const t1 = toucher.getComponent(TransformComponent);
+      if (!t0 || !t1 || !v0)
+        return;
+
+      let deltaX = t0.x - t1.x;
+      let deltaY = t0.x - t1.x;
+      if (touched.getComponent(PlayerComponent)) {
+        deltaX *= 4;
+        deltaY *= 4;
+      }
+      if (touched.getComponent(MonsterComponent)) {
+        deltaX *= .25;
+        deltaY *= .25;
+      }
+      v0.vx += deltaX;
+      v0.vy += deltaY;
+    });
+    movementSystem.setNetworkEntities(simWorld.networkEntities);
     scene.addSystem(new SightSystem(worldMap, simWorld.networkEntities));
     scene.addSystem(new MonsterAISystem(simWorld.networkEntities));
     scene.addSystem(new TickMovementSystem(worldMap));
+    scene.addSystem(new StatusEffectSystem());
 
     this.worlds.set(worldId, simWorld);
     return simWorld;
+  }
+
+  public initCollisionHandlers(room: Room<MyRoomState>) {
+    this.collisionHandlers.push((world: SimWorld, toucher: Entity, touched: Entity) => {
+      if (!world)
+        return;
+
+      const attackers = [
+        {comp: MonsterComponent, prefix: "Monster"},
+        {comp: BulletComponent, prefix: "Bullet"},
+      ];
+
+      for (const {comp, prefix} of attackers) {
+
+        if (toucher.getComponent(comp as ComponentType)) {
+          const mAttrs = toucher.getComponent(AttributeComponent);
+          if (!mAttrs)
+            return;
+          const damageAttr = mAttrs.attributes.get("damage");
+          const damage = (damageAttr?.current ?? 0)
+
+          const attrs = touched.getComponent(AttributeComponent);
+          const effects = touched.getComponent(StatusEffectComponent);
+          if (effects && attrs) {
+            const label = prefix+"Damage";
+            if (effects.getEffectByLabel(label))
+              return;
+
+            const effect = new SpeedEffect(5*damage, 1.5);
+            effect.label = label;
+            effects.addEffect(attrs, effect);
+            
+            room.send("selfInflict", { effect: { name: SpeedEffect.name, label: effect.label , potency: effect.potency, duration: effect.duration } });
+          }
+          if (attrs) {
+            const mod = new Modifier(-damage);
+            const health = attrs.attributes.get("health");
+            const label = toucher.getComponent(NetworkIdentityComponent)?.networkId+"Damage"+health?.modifiers.size;
+
+            health?.addModifier(label, mod);
+            room.send("selfHurt", { modifier: { label, value: mod.value, applyMethod: mod.applyMethod } });
+          }
+        }
+      }
+    });
   }
 
   public removeWorld(worldId: string) {
@@ -127,7 +209,11 @@ export class SimulationEngine {
       const pixelY =
         (obj.position.y + (obj.footprint?.height ?? 1) / 2) * TILE_HEIGHT;
 
-      const entity = this.createEntity(worldId, `${obj.kind}_${obj.id}`, "obj_"+obj.id.toString());
+      const entity = this.createEntity(
+        worldId,
+        `${obj.kind}_${obj.id}`,
+        "obj_" + obj.id.toString(),
+      );
       if (!entity) continue;
 
       world.entities.set(obj.id.toString(), entity);
@@ -191,15 +277,16 @@ export class SimulationEngine {
   ): Entity | undefined {
     const world = this.worlds.get(worldId);
 
-    const e = this.createEntity(worldId, "Player_" + name, "player_"+name);
+    const e = this.createEntity(worldId, "Player_" + name, "player_" + name);
     if (!e) return;
-    e.addComponent(new TransformComponent(x, y));
+    e.addComponent(new TransformComponent(x, y, true));
     e.addComponent(new VelocityComponent(0, 0));
     e.addComponent(
       new ColliderComponent(2, DEFAULT_PLAYER_COLLISIONS, true, true),
     );
     e.addComponent(new PlayerComponent());
     e.addComponent(new SightComponent(120, 360, 0));
+    e.addComponent(new StatusEffectComponent());
 
     // Attributes
     e.addComponent(
@@ -221,12 +308,12 @@ export class SimulationEngine {
     behavior: IBulletBehavior,
     seed: number,
   ): Bullet | undefined {
-    const e = this.createEntity(worldId, "Bullet_" + name, "bullet_"+seed);
+    const e = this.createEntity(worldId, "Bullet_" + name, "bullet_" + seed);
 
     if (!e) return;
     e.addComponent(new ColliderComponent(2, DEFAULT_BULLET_COLLISIONS));
-    e.addComponent(new BulletComponent(behavior)); // true = destroyOnWall
-    e.addComponent(new AttributeComponent({ damage: 10, speed: 80 }));
+    e.addComponent(new BulletComponent(behavior));
+    e.addComponent(new AttributeComponent({ damage: 2, speed: 80 }));
 
     const rng = new PRNG(PRNG.hashString(e.name) ^ seed);
     console.log(e.name, PRNG.hashString(e.name) ^ seed);
@@ -244,8 +331,7 @@ export class SimulationEngine {
 
     world.scene.destroyEntities([entity]);
     const networkId = entity.getComponent(NetworkIdentityComponent)?.networkId;
-    if (networkId)
-      world.networkEntities.delete(networkId);
+    if (networkId) world.networkEntities.delete(networkId);
   }
 
   /**
@@ -263,9 +349,10 @@ export class SimulationEngine {
 
     world.scene.destroyEntities(entities);
     for (const entity of entities) {
-      const networkId = entity.getComponent(NetworkIdentityComponent)?.networkId;
-      if (networkId)
-        world.networkEntities.delete(networkId);
+      const networkId = entity.getComponent(
+        NetworkIdentityComponent,
+      )?.networkId;
+      if (networkId) world.networkEntities.delete(networkId);
     }
   }
 
@@ -285,14 +372,15 @@ export class SimulationEngine {
     sessionId: string,
     moveX: number,
     moveY: number,
-    speed = 75,
   ) {
     const world = this.worlds.get(worldId);
     if (!world) return;
     const entity = world.playerEntities.get(sessionId);
     if (!entity) return;
     const vel = entity.getComponent(VelocityComponent);
-    if (vel) {
+    const attrs = entity.getComponent(AttributeComponent);
+    if (vel && attrs) {
+      const speed = attrs.attributes.get("speed")?.current ?? 75;
       vel.vx = moveX * speed;
       vel.vy = moveY * speed;
     }
@@ -311,16 +399,23 @@ export class SimulationEngine {
     this.worldManager.updateAll();
   }
 
-  public registerNetworkEntity(worldId: string, networkId: string, entity: Entity) {
+  public registerNetworkEntity(
+    worldId: string,
+    networkId: string,
+    entity: Entity,
+  ) {
     const world = this.worlds.get(worldId);
     if (!world) return;
-    
+
     entity.addComponent(new NetworkIdentityComponent(networkId));
-    
+
     world.networkEntities.set(networkId, entity);
   }
 
-  public getNetworkEntity(worldId: string, networkId: string): Entity | undefined {
+  public getNetworkEntity(
+    worldId: string,
+    networkId: string,
+  ): Entity | undefined {
     return this.worlds.get(worldId)?.networkEntities.get(networkId);
   }
 }

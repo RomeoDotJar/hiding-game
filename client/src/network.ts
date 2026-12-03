@@ -8,10 +8,11 @@ import {
 } from "@colyseus/sdk";
 import { MoveInput } from "./shared/input/MoveInput.js";
 import { MyRoomState, Player } from "./shared/schema/MyRoomState.js";
-import { applyInput } from "./shared/input/applyInput.js";
 import { LOCAL_URL, PROXY_URL, USE_LOCALHOST } from "./shared/constants.js";
 import { WorldMap } from "./shared/world/WorldMap.js";
 import { LoadedMapData, loadMapData } from "./shared/world/utils/load.js";
+import { clientEngine } from "./clientEngine.js";
+import { applyInput } from "./input.js";
 //import { getMoveX, getMoveY, isInteractKeyPressed } from './input.js';
 
 const useLocalHost = USE_LOCALHOST && import.meta.env.DEV;
@@ -80,6 +81,7 @@ function initPredict(room: Room, worldMap?: WorldMap): GameNetwork {
         playerState as unknown as Player,
         cmd as MoveInput,
         ctx.dt,
+        clientEngine,
         () => {
           return worldMap;
         },

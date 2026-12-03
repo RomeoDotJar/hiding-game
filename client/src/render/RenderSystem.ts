@@ -13,17 +13,24 @@ import { Pathfinder } from "../shared/pathfinding/Pathfinder.js";
 import { WorldMap } from "../shared/world/WorldMap.js";
 
 export class RenderSystem extends EntitySystem {
-  private container: Container | undefined;
-  private containerTop: Container | undefined;
-  private sprites: Map<Entity, Graphics> = new Map();
+  public container: Container | undefined;
+  public containerTop: Container | undefined;
+  public debugContainer: Container | undefined;
+  public sprites: Map<Entity, Graphics> = new Map();
+  public debugSprites: Map<Entity, Graphics> = new Map();
 
   constructor(private worldMap: WorldMap) {
     super(Matcher.all(TransformComponent));
   }
 
-  public setStage(stage: Container, stageTop?: Container) {
+  public setStage(
+    stage: Container,
+    stageTop?: Container,
+    stageDebug?: Container,
+  ) {
     this.container = stage;
     this.containerTop = stageTop;
+    this.debugContainer = stageDebug;
   }
 
   protected process(entities: readonly Entity[]): void {
@@ -31,11 +38,14 @@ export class RenderSystem extends EntitySystem {
 
     for (const entity of entities) {
       let sprite = this.sprites.get(entity);
+      let debugSprite = this.debugSprites.get(entity);
       const transform = entity.getComponent(TransformComponent)!;
       const sight = entity.getComponent(SightComponent);
 
       // 1. Create sprite if it doesn't exist
       if (!sprite) {
+        // const spriteTexture = entity.getComponent(SpriteTextureComponent);
+
         const player = entity.getComponent(PlayerComponent);
         const bullet = entity.getComponent(BulletComponent);
         const monster = entity.getComponent(MonsterComponent);
@@ -66,6 +76,12 @@ export class RenderSystem extends EntitySystem {
           sprite.addChild(rotator);
           sprite.addChild(label);
           sprite.rect(-7, -7, 14, 14).fill(0x00ff00);
+
+          if (this.debugContainer) {
+            debugSprite = new Graphics();
+            debugSprite.rect(-6, -6, 12, 12).fill(0xffff00);
+            debugSprite.alpha = 0.5;
+          }
         } else if (bullet) {
           sprite.circle(0, 0, 8).fill(0xffaaaa);
         } else if (monster && entity.name) {
@@ -84,6 +100,12 @@ export class RenderSystem extends EntitySystem {
             sprite.addChild(rotator);
 
             sprite.rect(-32, -32, 64, 64).fill(0xddff00);
+
+            if (this.debugContainer) {
+              debugSprite = new Graphics();
+              debugSprite.rect(-31, -31, 62, 62).fill(0xffdd00);
+              debugSprite.alpha = 0.5;
+            }
           }
         } else {
           sprite.rect(-4, -4, 8, 8).fill(0xffffff); // Default fallback
@@ -94,6 +116,10 @@ export class RenderSystem extends EntitySystem {
         } else this.container.addChild(sprite);
 
         this.sprites.set(entity, sprite);
+        if (debugSprite) {
+          this.debugContainer?.addChild(debugSprite);
+          this.debugSprites.set(entity, debugSprite);
+        }
       }
 
       // 2. Sync Position
@@ -152,7 +178,9 @@ export class RenderSystem extends EntitySystem {
     for (const [entity, sprite] of this.sprites) {
       if (!entities.includes(entity)) {
         sprite.destroy();
+        this.debugSprites.get(entity)?.destroy();
         this.sprites.delete(entity);
+        this.debugSprites.delete(entity);
       }
     }
   }
@@ -163,6 +191,10 @@ export class RenderSystem extends EntitySystem {
     for (const [entity, sprite] of this.sprites) {
       sprite.destroy();
       this.sprites.delete(entity);
+    }
+    for (const [entity, sprite] of this.debugSprites) {
+      sprite.destroy();
+      this.debugSprites.delete(entity);
     }
   }
 }

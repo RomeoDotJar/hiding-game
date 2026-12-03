@@ -1,4 +1,12 @@
-import { ButtonState } from "./shared/input/MoveInput";
+import { GameNetwork } from "./network";
+import { ButtonState, type MoveInput } from "./shared/input/MoveInput";
+import { Player } from "./shared/schema/MyRoomState";
+import { AttributeComponent } from "./shared/simulation/components";
+import {
+  resolveAxisCollision,
+  SimulationEngine,
+} from "./shared/simulation/SimulationEngine";
+import { WorldMap } from "./shared/world/WorldMap";
 import { Joystick } from "./ui/Joystick";
 
 export const joystick = new Joystick();
@@ -137,4 +145,93 @@ export function isMenuKeyPressed(delta: number = 1): ButtonState {
     : menuTicks === 1
       ? ButtonState.DOWN
       : ButtonState.HELD;
+}
+
+export function setInput(
+  now: number,
+  localPlayerSchema: Player,
+  net: GameNetwork,
+  clientEngine: SimulationEngine,
+) {
+  const { input, predict, room } = net;
+
+  const localEntity = clientEngine
+    .getWorld(localPlayerSchema.worldId)
+    ?.playerEntities.get(room.sessionId);
+
+  const steps = predict.tick(now);
+  if (localPlayerSchema && localEntity) {
+    for (let i = 0; i < steps; i++) {
+      const moveX = getMoveX();
+      const moveY = getMoveY();
+
+      input.data.moveX = moveX;
+      input.data.moveY = moveY;
+      input.data.interact = isInteractKeyPressed();
+      input.data.secondary = isSecondaryKeyPressed();
+      input.data.menu = isMenuKeyPressed();
+      input.send();
+
+      clientEngine.setPlayerInput(
+        localPlayerSchema.worldId,
+        room.sessionId,
+        moveX,
+        moveY,
+      );
+    }
+  }
+}
+
+export function applyInput(
+  player: Player,
+  cmd: MoveInput,
+  dt: number,
+  clientEngine?: SimulationEngine,
+  worldMap?: (() => WorldMap | undefined) | undefined,
+  radius: number = 2,
+) {
+  let speed = 75;
+  const localEntity = clientEngine
+    ?.getWorld(player.worldId)
+    ?.playerEntities.get(player.sessionId);
+
+  if (localEntity) {
+    const attrs = localEntity.getComponent(AttributeComponent);
+    if (attrs) {
+      speed = attrs.attributes.get("speed")?.current ?? speed;
+    }
+  }
+
+  // Store velocity in units per second (NOT units per tick!)
+  player.vx = cmd.moveX * speed;
+  player.vy = cmd.moveY * speed;
+
+  const nextX = player.x + player.vx * dt;
+  const nextY = player.y + player.vy * dt;
+
+  if (worldMap && worldMap()) {
+    const resultX = resolveAxisCollision(
+      worldMap()!,
+      player.x,
+      nextX,
+      player.y,
+      radius,
+      true,
+    );
+    player.x = resultX.coord;
+
+    const resultY = resolveAxisCollision(
+      worldMap()!,
+      player.y,
+      nextY,
+      player.x,
+      radius,
+      false,
+    );
+    player.y = resultY.coord;
+  } else {
+    // Fallback if no map is loaded yet
+    player.x = nextX;
+    player.y = nextY;
+  }
 }

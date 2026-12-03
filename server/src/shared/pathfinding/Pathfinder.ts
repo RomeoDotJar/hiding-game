@@ -27,7 +27,6 @@ export class Pathfinder {
     worldMap: WorldMap,
     entityRadius: number = 2,
   ): { x: number; y: number }[] {
-    
     // 1. Convert pixel coordinates to tile coordinates
     const startTileX = Math.floor(startX / TILE_WIDTH);
     const startTileY = Math.floor(startY / TILE_HEIGHT);
@@ -62,7 +61,7 @@ export class Pathfinder {
       const dx = Math.abs(x - endTileX);
       const dy = Math.abs(y - endTileY);
       // Octile distance assumes diagonal moves cost sqrt(2) and cardinal moves cost 1
-      const octileDistance = (dx + dy) + (Math.SQRT2 - 2) * Math.min(dx, dy);
+      const octileDistance = dx + dy + (Math.SQRT2 - 2) * Math.min(dx, dy);
       // Multiply by weight to make the search greedier (faster)
       return octileDistance * this.HEURISTIC_WEIGHT;
     };
@@ -177,52 +176,5 @@ export class Pathfinder {
 
     // 9. String Pulling (Path Smoothing)
     return rawPath; // this.stringPull(rawPath, worldMap);
-  }
-
-  /**
-   * Removes unnecessary waypoints by checking line-of-sight (raycasting) 
-   * between non-adjacent nodes.
-   */
-  private static stringPull(
-    rawPath: { x: number; y: number }[],
-    worldMap: WorldMap
-  ): { x: number; y: number }[] {
-    if (rawPath.length <= 2) return rawPath;
-
-    const smoothedPath: { x: number; y: number }[] = [];
-    let currentIndex = 0;
-    smoothedPath.push(rawPath[0]); // Always keep the start
-
-    while (currentIndex < rawPath.length - 1) {
-      let furthestVisibleIndex = currentIndex + 1;
-
-      // Look ahead to find the farthest node we can walk to in a straight line
-      for (let i = currentIndex + 2; i < rawPath.length; i++) {
-        const startTile = rawPath[currentIndex];
-        const targetTile = rawPath[i];
-
-        // Convert tile coords to pixel coords for the raycast (centers)
-        const startPx = startTile.x + 0.5;
-        const startPy = startTile.y + 0.5;
-        const targetPx = targetTile.x + 0.5;
-        const targetPy = targetTile.y + 0.5;
-
-        // Check if the straight line is clear (using the world's raycast)
-        const hit = worldMap.raycast(startPx, startPy, targetPx, targetPy);
-
-        if (hit === null) {
-          furthestVisibleIndex = i;
-        } else {
-          // We hit a wall, so we can't look any further
-          break;
-        }
-      }
-
-      // Add the furthest visible node to our smoothed path
-      smoothedPath.push(rawPath[furthestVisibleIndex]);
-      currentIndex = furthestVisibleIndex;
-    }
-
-    return smoothedPath;
   }
 }

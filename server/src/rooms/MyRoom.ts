@@ -6,13 +6,15 @@ import { WorldMap } from "../shared/world/WorldMap.js";
 import { TiledMap, TiledObject } from "../shared/world/TiledMap.js";
 import fs from 'fs';
 import { SimulationEngine } from "../shared/simulation/SimulationEngine.js";
-import { MonsterComponent, NetworkIdentityComponent, PathfindingComponent, SightComponent, TransformComponent, VelocityComponent } from "../shared/simulation/components.js";
+import { AttributeComponent, MonsterComponent, NetworkIdentityComponent, PathfindingComponent, SightComponent, StatusEffectComponent, TransformComponent, VelocityComponent } from "../shared/simulation/components.js";
 import { LoadedMapData, loadMapData } from "../shared/world/utils/load.js";
 import { loadGameplayObjectsToWorldInfo } from "../systems/DataToWorldInfo.js";
 import type { BulletSpawnConfig } from "../shared/simulation/entities/config/BulletSpawnConfig.js";
 import { Entity } from "@esengine/ecs-framework";
 import { createChomperMonster } from "../shared/simulation/entities/monsters/chomper/factory.js";
 import { ChargeDashComponent } from "../shared/simulation/entities/monsters/chomper/components.js";
+import { ApplyMethod, Modifier } from "../shared/simulation/attributes/Modifier.js";
+import { effectFromName } from "../shared/simulation/effects/lookup.js";
 
 export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
   private entityIdCounter = 0;
@@ -66,6 +68,70 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       if (player) {
         player.ping = rtt;
       }
+    });
+
+    this.onMessage("selfHurt", (client, data: { modifier: { label: string, value: number, applyMethod: ApplyMethod } }) => {
+      const player = this.state.players.get(client.sessionId);
+      if (!player) return;
+
+      const playerEntity = this.simEngine.getWorld(player.worldId).playerEntities.get(client.sessionId);
+      console.log(client.sessionId,"hurt",data);
+      if (!playerEntity) return;
+
+      const attrs = playerEntity.getComponent(AttributeComponent);
+      const health = attrs.attributes.get("health");
+      health.addModifier(data.modifier.label, new Modifier(data.modifier.value, data.modifier.applyMethod));
+    });
+
+    this.onMessage("selfInflict", (client, data: { effect: { name: string, label: string, potency: number, duration: number } }) => {
+      const player = this.state.players.get(client.sessionId);
+      if (!player) return;
+
+      const playerEntity = this.simEngine.getWorld(player.worldId).playerEntities.get(client.sessionId);
+      if (!playerEntity) return;
+
+      const attrs = playerEntity.getComponent(AttributeComponent);
+      const effects = playerEntity.getComponent(StatusEffectComponent);
+      const effect = effectFromName(data.effect.name);
+      effects.addEffect(attrs, new effect(data.effect.potency, data.effect.duration, data.effect.label));
+    });
+
+    this.onMessage("playerReconcile", (client, data) => {
+      for (const entry of data.entityData) {
+        const { networkId, x, y } = entry;
+
+        const entity = this.simEngine.getNetworkEntity(data.worldId, networkId);
+
+        if (entity) {
+          const transform = entity.getComponent(TransformComponent);
+          
+          if (transform) {
+            console.log("Reconciling",entity.name,networkId,"by",Math.abs(x-transform.x)+Math.abs(y-transform.y),"units");
+            transform.x = x;
+            transform.y = y;
+          }
+        }
+      }
+
+      const player = this.state.players.get(client.sessionId);
+      if (!player) return;
+      if (player.worldId !== data.worldId)
+        return;
+
+      const x: number = data.x;
+      const y: number = data.y;
+
+      player.x = x;
+      player.y = y;
+      
+      const playerEntity = this.simEngine.getWorld(player.worldId).playerEntities.get(client.sessionId);
+      if (!playerEntity) return;
+
+      const transform = playerEntity.getComponent(TransformComponent);
+      if (!transform) return;
+
+      transform.x = data.x;
+      transform.y = data.y;
     });
 
     this.onMessage("interact", (client, data: { targetId: string, type: string }) => {
@@ -176,17 +242,18 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     // TODO : REMOVE LATER, THIS HERE IS JUST A SIMPLE BULLET TEST
     console.log("Starting bullet spawner");
     let bulletCount = 0;
+
     this.clock.setInterval(() => {
       let i = 0;
       let target: Entity;
       let playerCount = 0;
       const players: Entity[] = [];
-      this.state.players.forEach((player: Player) => {
+      this.state.players.forEach((player: Player, sessionId: string) => {
         const world = this.state.worlds.get(player.worldId);
         if (world.type!=="GameBoard") {
           return;
         }
-        const playerEntity = this.simEngine.getWorld(player.worldId).playerEntities.get(player.sessionId);
+        const playerEntity = this.simEngine.getWorld(player.worldId).playerEntities.get(sessionId);
         if (!playerEntity)
           return;
         players.push(playerEntity);
@@ -202,11 +269,10 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       }
       bulletCount++;
 
-      // Broadcast the spawn event to all clients
       const createdAt = Date.now();
       const bulletSpawnConfig: BulletSpawnConfig = {
-        target,
-        entityId: bulletCount,
+        targetNetworkId: target.getComponent(NetworkIdentityComponent).networkId,
+        bulletId: bulletCount,
         createdAt
       }
       this.broadcast("spawnBullet", bulletSpawnConfig);
@@ -304,10 +370,13 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
 
     // Apply inputs to the correct world
     for (const [sessionId, player] of this.state.players) {
-      const cmd = this.inputs.get(sessionId).next();
-      if (cmd) {
-        this.simEngine.setPlayerInput(player.worldId, sessionId, cmd.moveX, cmd.moveY);
-      }
+      let cmd;
+      do {
+        cmd = this.inputs.get(sessionId).next();
+        if (cmd) {
+          this.simEngine.setPlayerInput(player.worldId, sessionId, cmd.moveX, cmd.moveY);
+        }
+      } while (cmd);
     }
 
     // Tick ALL worlds at once
@@ -354,9 +423,9 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
               const goal = path.path.at(path.path.length-1);
               mState.currentTargetX = goal.x;
               mState.currentTargetY = goal.y;
+              mState.currentTargetEntityId = monster.targetEntityId;
             }
           }
-          mState.currentTargetEntityId = monster.targetEntityId;
 
           const sight = entity.getComponent(SightComponent);
           if (sight) mState.direction = sight.direction;

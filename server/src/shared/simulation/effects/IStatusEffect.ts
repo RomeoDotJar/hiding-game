@@ -2,6 +2,7 @@ import type { AttributeComponent } from "../components.js";
 
 export interface IStatusEffect {
   name: string;
+  label?: string;
   duration: number;
   potency: number;
 

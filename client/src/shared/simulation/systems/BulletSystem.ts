@@ -3,8 +3,6 @@ import {
   TransformComponent,
   ColliderComponent,
   BulletComponent,
-  PlayerComponent,
-  AttributeComponent,
 } from "../components.js";
 
 export class BulletSystem extends EntitySystem {
@@ -12,22 +10,21 @@ export class BulletSystem extends EntitySystem {
 
   // We use a callback so the system doesn't need to know about Colyseus or UI
   constructor(
-    private onHit: (bullet: Entity, target: Entity, damage: number) => void,
+    // private onHit?: (bullet: Entity, target: Entity, damage: number) => void,
   ) {
     super(Matcher.all(TransformComponent, ColliderComponent, BulletComponent));
   }
 
   protected process(bullets: readonly Entity[]): void {
     // Query all potential targets in the scene (players, and eventually monsters)
-    const targets = this.scene?.queryAll(
-      TransformComponent,
-      ColliderComponent,
-      PlayerComponent,
-    );
+    // const targets = this.scene?.queryAll(
+    //   TransformComponent,
+    //   ColliderComponent,
+    //   PlayerComponent,
+    // );
 
     for (const bullet of bullets) {
-      const bTransform = bullet.getComponent(TransformComponent)!;
-      const bCollider = bullet.getComponent(ColliderComponent)!;
+      // const bCollider = bullet.getComponent(ColliderComponent)!;
       const bComp = bullet.getComponent(BulletComponent)!;
 
       bComp.behavior.tick(bullet, this.scene!, this.dt);
@@ -40,33 +37,33 @@ export class BulletSystem extends EntitySystem {
       }
 
       // 2. Check Collisions
-      let hasHit = false;
-      for (const target of targets?.entities || []) {
-        const tTransform = target.getComponent(TransformComponent)!;
-        const tCollider = target.getComponent(ColliderComponent)!;
-        const tAttribute = target.getComponent(AttributeComponent)!;
+      // let hasHit = false;
+      // for (const target of targets?.entities || []) {
+      //   const tTransform = target.getComponent(TransformComponent)!;
+      //   const tCollider = target.getComponent(ColliderComponent)!;
+      //   const tAttribute = target.getComponent(AttributeComponent)!;
 
-        const dx = tTransform.x - bTransform.x;
-        const dy = tTransform.y - bTransform.y;
-        const distance = Math.sqrt(dx * dx + dy * dy);
+      //   const dx = tTransform.x - bTransform.x;
+      //   const dy = tTransform.y - bTransform.y;
+      //   const distance = Math.sqrt(dx * dx + dy * dy);
 
-        // Circle vs Circle collision
-        if (distance < tCollider.radius + bCollider.radius) {
-          // Trigger the callback
-          this.onHit(
-            bullet,
-            target,
-            tAttribute.attributes.get("damage")?.current ?? 1,
-          );
-          hasHit = true;
-          break; // Bullet can only hit one target
-        }
-      }
+      //   // Circle vs Circle collision
+      //   if (distance < tCollider.radius + bCollider.radius) {
+      //     // Trigger the callback
+      //     this.onHit?.(
+      //       bullet,
+      //       target,
+      //       tAttribute.attributes.get("damage")?.current ?? 1,
+      //     );
+      //     hasHit = true;
+      //     break; // Bullet can only hit one target
+      //   }
+      // }
 
-      // 3. Destroy if it hit something
-      if (hasHit) {
-        this.scene?.destroyEntities([bullet]);
-      }
+      // // 3. Destroy if it hit something
+      // if (hasHit) {
+      //   this.scene?.destroyEntities([bullet]);
+      // }
     }
   }
 }

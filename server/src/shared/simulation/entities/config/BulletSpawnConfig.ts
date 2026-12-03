@@ -1,10 +1,7 @@
-import { Entity } from "@esengine/ecs-framework";
-import { IBulletBehavior } from "../bullets/IBulletBehavior";
-
 export interface BulletSpawnConfig {
-  target: Entity;
+  targetNetworkId: string;
   createdAt: number;
-  entityId: number;
+  bulletId: number;
 
-  behavior?: IBulletBehavior;
+  behavior?: string;
 }

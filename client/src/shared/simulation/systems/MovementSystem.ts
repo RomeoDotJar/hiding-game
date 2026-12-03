@@ -1,10 +1,18 @@
-import { Entity, EntitySystem, Matcher } from "@esengine/ecs-framework";
+import {
+  ComponentType,
+  Entity,
+  EntitySystem,
+  Matcher,
+} from "@esengine/ecs-framework";
 import {
   TransformComponent,
   VelocityComponent,
   ColliderComponent,
   SightComponent,
   RandomComponent,
+  BulletComponent,
+  PlayerComponent,
+  MonsterComponent,
 } from "../components.js";
 import { WorldMap } from "../../world/WorldMap.js";
 import { resolveAxisCollision } from "../SimulationEngine.js";
@@ -13,15 +21,27 @@ import { ChargeDashComponent } from "../entities/monsters/chomper/components.js"
 import { IEntitySystem } from "./IEntitySystem.js";
 
 export class MovementSystem extends EntitySystem implements IEntitySystem {
-  private worldMap: WorldMap;
   public dt: number = 1;
+  private callback: (toucher: Entity, touched: Entity, dt: number) => void =
+    () => {};
 
-  constructor(worldMap: WorldMap) {
-    // This system runs on entities that have Transform, Velocity, and Collider
+  constructor(
+    private worldMap: WorldMap,
+    private networkEntities?: Map<string, Entity>,
+  ) {
     super(
       Matcher.all(TransformComponent, VelocityComponent, ColliderComponent),
     );
-    this.worldMap = worldMap;
+  }
+
+  public setCallback(
+    callback: (toucher: Entity, touched: Entity, dt: number) => void,
+  ) {
+    this.callback = callback;
+  }
+
+  public setNetworkEntities(networkEntities: Map<string, Entity>) {
+    this.networkEntities = networkEntities;
   }
 
   public setDeltaTime(newDt: number) {
@@ -34,10 +54,46 @@ export class MovementSystem extends EntitySystem implements IEntitySystem {
       const velocity = entity.getComponent(VelocityComponent)!;
       const collider = entity.getComponent(ColliderComponent)!;
 
-      // Note: The 'dt' is stored in the system or passed via a static context.
-      // For simplicity, we'll use a static delta time on the scene, or update it manually.
-      // We'll define a custom property for dt that we set before processing.
+      if (!collider) {
+        continue;
+      }
+
       const dt = this.dt || 0;
+
+      // ENTITY COLLISION
+      if (collider.canCollide && this.networkEntities) {
+        for (const candidate of this.networkEntities.values()) {
+          const t = candidate.getComponent(TransformComponent);
+          const c = candidate.getComponent(ColliderComponent);
+          if (!c || !t) continue;
+
+          const checks = [
+            { layer: CollisionLayer.Bullet, component: BulletComponent },
+            { layer: CollisionLayer.Monster, component: MonsterComponent },
+            { layer: CollisionLayer.Player, component: PlayerComponent },
+          ];
+
+          for (const check of checks) {
+            if (collider.layer & check.layer) {
+              const comp = candidate.getComponent(
+                check.component as ComponentType,
+              );
+              if (comp) {
+                const s = collider.radius + c.radius;
+                if (
+                  ((transform.x < t.x && transform.x + s >= t.x) ||
+                    (transform.x > t.x && transform.x - s <= t.x)) &&
+                  ((transform.y < t.y && transform.y + s >= t.y) ||
+                    (transform.y > t.y && transform.y - s <= t.y))
+                ) {
+                  this.callback(candidate, entity, dt); // TOUCHED CANDIDATE
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
 
       // 1. Calculate the intended new position
       const nextX = transform.x + velocity.vx * dt;
@@ -50,6 +106,7 @@ export class MovementSystem extends EntitySystem implements IEntitySystem {
         }
       }
 
+      // MAP COLLISION
       if (
         collider.canCollide &&
         collider.layer & CollisionLayer.Wall &&

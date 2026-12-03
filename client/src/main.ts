@@ -21,13 +21,7 @@ import {
 } from "pixi.js";
 import { connectToGame, GameNetwork } from "./network";
 import { DebugUI } from "./ui/DebugUI.js";
-import {
-  getMoveX,
-  getMoveY,
-  isInteractKeyPressed,
-  isMenuKeyPressed,
-  isSecondaryKeyPressed,
-} from "./input.js";
+import { setInput } from "./input.js";
 import { Callbacks } from "@colyseus/sdk";
 import { PROXY_URL } from "./shared/constants.js";
 import {
@@ -43,7 +37,6 @@ import { GeneratedGameplayObject as GameplayObject } from "./shared/world/genera
 import { GeneratedRoom } from "./shared/world/generation/types/RoomTypes.js";
 import { TILE_HEIGHT, TILE_WIDTH } from "./shared/world/MapGeometry.js";
 import { VisionRenderer } from "./render/VisionRenderer.js";
-import { SimulationEngine } from "./shared/simulation/SimulationEngine.js";
 import { RenderSystem } from "./render/RenderSystem.js";
 import {
   TransformComponent,
@@ -51,24 +44,21 @@ import {
   SightComponent,
   AttributeComponent,
   MonsterComponent,
+  NetworkIdentityComponent,
 } from "./shared/simulation/components.js";
 import { CRTFilter, RGBSplitFilter } from "pixi-filters";
 import gsap from "gsap";
 import { BulletSystem } from "./shared/simulation/systems/BulletSystem.js";
-import { Bullet } from "./shared/simulation/entities/Bullet.js";
 import { Entity } from "@esengine/ecs-framework";
-import {
-  ApplyMethod,
-  Modifier,
-} from "./shared/simulation/attributes/Modifier.js";
 import { LinearBehavior } from "./shared/simulation/entities/bullets/LinearBehavior.js";
 import { BulletSpawnConfig } from "./shared/simulation/entities/config/BulletSpawnConfig.js";
 import { createChomperMonster } from "./shared/simulation/entities/monsters/chomper/factory.js";
 import { GotoGoal } from "./shared/pathfinding/goals/GotoGoal.js";
+import { clientEngine } from "./clientEngine.js";
 
 const debugUI = new DebugUI();
 
-const clientEngine = new SimulationEngine();
+console.log("Running main.ts");
 
 async function updateUptime() {
   if (USE_LOCALHOST && import.meta.env.DEV) return;
@@ -89,6 +79,8 @@ async function updateUptime() {
 
 let currentWorldId = "";
 let currentWorldMap: WorldMap;
+
+let renderSystem: RenderSystem;
 
 const cameraContainer: Container = new Container();
 cameraContainer.sortableChildren = true;
@@ -244,7 +236,9 @@ function stopLoadingScreen(): void {
 }
 
 async function initGame(app: Application, net: GameNetwork) {
-  const { room, predict, input } = net;
+  const { room } = net;
+
+  clientEngine.initCollisionHandlers(room);
 
   console.log("Successfully connected to the game room", room.roomId);
   debugUI.updateField("Room", room.roomId);
@@ -444,7 +438,6 @@ async function initGame(app: Application, net: GameNetwork) {
   // --- Main Game Loop ---
   app.ticker.add((ticker: Ticker) => {
     const now = performance.now();
-    const steps = predict.tick(now);
     const deltaTime = Math.min(0.1, ticker.deltaMS / 1000);
 
     if (pendingEvents.length > 0) {
@@ -466,25 +459,8 @@ async function initGame(app: Application, net: GameNetwork) {
     const localEntity = world.playerEntities.get(room.sessionId);
 
     // 1. Local Input
-    if (localPlayerSchema && localEntity) {
-      for (let i = 0; i < steps; i++) {
-        const moveX = getMoveX();
-        const moveY = getMoveY();
-
-        input.data.moveX = moveX;
-        input.data.moveY = moveY;
-        input.data.interact = isInteractKeyPressed();
-        input.data.secondary = isSecondaryKeyPressed();
-        input.data.menu = isMenuKeyPressed();
-        input.send();
-
-        clientEngine.setPlayerInput(
-          localPlayerSchema.worldId,
-          room.sessionId,
-          moveX,
-          moveY,
-        );
-      }
+    if (localPlayerSchema) {
+      setInput(now, localPlayerSchema, net, clientEngine);
     }
 
     // 2. Filters
@@ -514,7 +490,19 @@ async function initGame(app: Application, net: GameNetwork) {
         );
         visionRenderer.getGraphics().scale.set(TILEMAP_UPSCALE);
       }
+
+      const attrs = localEntity.getComponent(AttributeComponent);
+      if (attrs) {
+        const speed = attrs.attributes.get("speed");
+        if (speed) debugUI.updateField("Speed", speed.current);
+        const health = attrs.attributes.get("health");
+        if (health) debugUI.updateField("Health", health.current);
+      }
     }
+
+    const myNetworkId = localEntity?.getComponent(
+      NetworkIdentityComponent,
+    )?.networkId;
 
     // 4. Sync Interactables (Spawn, Sync, and Remove via Polling)
     const currentWorldInfo = room.state.worlds.get(currentWorldId);
@@ -525,17 +513,30 @@ async function initGame(app: Application, net: GameNetwork) {
 
         if (!entity) return;
 
+        const debugSprite = renderSystem.debugSprites.get(entity);
+
+        if (debugSprite) {
+          debugSprite.x = state.x * TILEMAP_UPSCALE;
+          debugSprite.y = state.y * TILEMAP_UPSCALE;
+        }
+
         const transform = entity.getComponent(TransformComponent);
-        if (transform) {
-          if (Math.abs(state.x - transform.x) > 32) {
+        const ai = entity.getComponent(MonsterComponent);
+
+        if (ai && ai.targetEntityId !== myNetworkId && transform) {
+          if (
+            Math.abs(state.x - transform.x) >
+            32 + (localPlayerSchema?.ping ?? 0) / 20
+          ) {
             transform.x = state.x;
           }
-          if (Math.abs(state.y - transform.y) > 32) {
+          if (
+            Math.abs(state.y - transform.y) >
+            32 + (localPlayerSchema?.ping ?? 0) / 20
+          ) {
             transform.y = state.y;
           }
         }
-
-        const ai = entity.getComponent(MonsterComponent);
         if (ai) {
           const mState = state as MonsterState;
 
@@ -608,8 +609,6 @@ async function initGame(app: Application, net: GameNetwork) {
 
     // 5. Sync Remote Players
     for (const [sessionId, playerSchema] of room.state.players) {
-      if (sessionId === room.sessionId) continue;
-
       const entity = world.playerEntities.get(sessionId);
       if (!entity) continue;
 
@@ -617,6 +616,29 @@ async function initGame(app: Application, net: GameNetwork) {
       const vel = entity.getComponent(VelocityComponent);
 
       if (transform && vel) {
+        if (sessionId === room.sessionId) {
+          const deltaX = playerSchema.x - transform.x;
+          const deltaY = playerSchema.y - transform.y;
+          let tooFar = false;
+
+          if (Math.abs(deltaX) > 40) {
+            // transform.x = playerSchema.x;
+            tooFar = true;
+          }
+          if (Math.abs(deltaY) > 40) {
+            // transform.y = playerSchema.y;
+            tooFar = true;
+          }
+          if (tooFar) {
+            room.send("playerReconcile", {
+              x: transform.x,
+              y: transform.y,
+              worldId: currentWorldId,
+              entityData: [],
+            });
+          }
+          continue;
+        }
         transform.x += (playerSchema.x - transform.x) * 0.3;
         transform.y += (playerSchema.y - transform.y) * 0.3;
         vel.vx = playerSchema.vx;
@@ -626,6 +648,15 @@ async function initGame(app: Application, net: GameNetwork) {
 
     // 6. Tick ECS
     clientEngine.tick(deltaTime);
+
+    if (renderSystem && localEntity && localPlayerSchema) {
+      const debugSprite = renderSystem.debugSprites.get(localEntity);
+
+      if (debugSprite) {
+        debugSprite.x = localPlayerSchema?.x * TILEMAP_UPSCALE;
+        debugSprite.y = localPlayerSchema?.y * TILEMAP_UPSCALE;
+      }
+    }
 
     // 7. Camera
     const localTransform = localEntity?.getComponent(TransformComponent);
@@ -681,6 +712,55 @@ async function initGame(app: Application, net: GameNetwork) {
     }
   });
 
+  setInterval(() => {
+    const player = room.state.players.get(room.sessionId);
+    if (!player) return;
+
+    const playerEntity = clientEngine
+      .getWorld(player.worldId)
+      ?.playerEntities.get(room.sessionId);
+    if (!playerEntity) return;
+
+    const transform = playerEntity.getComponent(TransformComponent);
+    if (!transform) return;
+
+    const currentWorldInfo = room.state.worlds.get(currentWorldId);
+    const entityData: { networkId: string; x: number; y: number }[] = [];
+    if (currentWorldInfo) {
+      // Spawn new + Sync existing
+      currentWorldInfo.interactables.forEach((state) => {
+        const entity = spawnInteractableEntity(state);
+
+        if (entity) {
+          const transform = entity.getComponent(TransformComponent);
+          const ai = entity.getComponent(MonsterComponent);
+          const networkId = entity.getComponent(
+            NetworkIdentityComponent,
+          )?.networkId;
+          const myNetworkId = playerEntity.getComponent(
+            NetworkIdentityComponent,
+          )?.networkId;
+
+          if (
+            ai &&
+            ai.targetEntityId === myNetworkId &&
+            transform &&
+            networkId
+          ) {
+            entityData.push({ networkId, x: transform.x, y: transform.y });
+          }
+        }
+      });
+    }
+
+    room.send("playerReconcile", {
+      x: transform.x,
+      y: transform.y,
+      worldId: currentWorldId,
+      entityData,
+    });
+  }, 1000);
+
   room.onMessage("spawnBullet", (bulletSpawnConfig: BulletSpawnConfig) => {
     const world = clientEngine.getWorld(currentWorldId);
     if (!world) return;
@@ -689,10 +769,22 @@ async function initGame(app: Application, net: GameNetwork) {
 
     pendingEvents.push({
       event: () => {
-        const behavior = new LinearBehavior(bulletSpawnConfig.target);
+        const target = clientEngine.getNetworkEntity(
+          currentWorldId,
+          bulletSpawnConfig.targetNetworkId,
+        );
+        if (!target) return;
+        let behaviorType = LinearBehavior;
+        for (const bt of [LinearBehavior]) {
+          if (bt.name === bulletSpawnConfig.behavior) {
+            behaviorType = bt;
+            break;
+          }
+        }
+        const behavior = new behaviorType(target);
         clientEngine.createBulletEntity(
           world.id,
-          "" + bulletSpawnConfig.entityId,
+          "" + bulletSpawnConfig.bulletId,
           behavior,
           bulletSeed,
         );
@@ -812,7 +904,6 @@ async function renderMapData(
       try {
         cameraContainer.getChildIndex(playerContainer);
       } catch {
-        cameraContainer.addChild(debugContainer);
         cameraContainer.addChild(playerContainer);
       }
     }
@@ -825,6 +916,7 @@ async function renderMapData(
   for (const copyContainer of copyContainers) {
     fogContainer.addChildAt(copyContainer, 1);
   }
+  cameraContainer.addChild(debugContainer);
 }
 
 let bulletSystem: BulletSystem;
@@ -864,18 +956,11 @@ async function loadFromWorldMap(
   if (!tryWorld) clientEngine.createWorld(currentWorldId, worldMap);
   const world = clientEngine.getWorld(currentWorldId)!;
 
-  const renderSystem = new RenderSystem(worldMap);
-  renderSystem.setStage(playerContainer, topEntityContainer);
+  renderSystem = new RenderSystem(worldMap);
+  renderSystem.setStage(playerContainer, topEntityContainer, debugContainer);
   world.scene.addSystem(renderSystem);
 
-  bulletSystem = new BulletSystem(
-    (bullet: Bullet, target: Entity, damage: number) => {
-      const attrs = target.getComponent(AttributeComponent)!.attributes;
-      attrs
-        .get("health")
-        ?.addModifier(bullet.name, new Modifier(-damage, ApplyMethod.ADDITION));
-    },
-  );
+  bulletSystem = new BulletSystem();
   world.scene.addSystem(bulletSystem);
 
   return worldMap;
@@ -888,6 +973,10 @@ const FLIP_V = 0x40000000;
 const FLIP_D = 0x20000000;
 
 (async () => {
+  if (window.location.pathname !== "/hiding-game/") {
+    console.log("Trying to reach", window.location.pathname);
+    return;
+  }
   app = new Application();
   await app.init({ background: "#110011", resizeTo: window });
 

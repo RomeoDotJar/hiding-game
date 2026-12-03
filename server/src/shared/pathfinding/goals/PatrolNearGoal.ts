@@ -25,7 +25,7 @@ export class PatrolNearGoal implements PathGoal {
 
   public static of(x: number = 0, y: number = 0) {
     const goal = new PatrolNearGoal();
-    goal.currentTarget = {x, y};
+    goal.currentTarget = { x, y };
     return goal;
   }
 

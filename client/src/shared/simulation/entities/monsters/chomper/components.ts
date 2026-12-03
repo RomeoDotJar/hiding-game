@@ -4,7 +4,7 @@ import { Component, ECSComponent } from "@esengine/ecs-framework";
 export class TickMovementComponent extends Component {
   public timer: number = 0;
   public tickRate = 16 / 3;
-  public tickDistance = 20;
+  public tickDistance = 21; // 20;
 
   constructor() {
     super();

@@ -42,10 +42,11 @@ export class MonsterState extends InteractableState {
   type = "Chomper" as const;
   @type("number") direction: number = 0; // In radians
 
-  @type("string") aiState: "PATROL" | "CAUTIOUS" | "CHASE" | "ATTACK" = "PATROL";
+  @type("string") aiState: "PATROL" | "CAUTIOUS" | "CHASE" | "ATTACK" =
+    "PATROL";
   @type("number") lastKnownPlayerPosX: number | null = null;
   @type("number") lastKnownPlayerPosY: number | null = null;
-  
+
   @type("number") power: number = 1;
   @type("number") tension: number = 0;
   @type("number") frustration: number = 0;

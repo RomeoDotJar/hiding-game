@@ -4,13 +4,11 @@ export enum ApplyMethod {
 }
 
 export class Modifier {
-  public value: number = 1;
-  public applyMethod: ApplyMethod = ApplyMethod.ADDITION;
-
-  constructor(value?: number, applyMethod?: ApplyMethod) {
-    this.value = value ?? this.value;
-    this.applyMethod = applyMethod ?? this.applyMethod;
-  }
+  constructor(
+    public value: number = 1,
+    public applyMethod: ApplyMethod = ApplyMethod.ADDITION,
+    public label: string = "",
+  ) {}
 
   public apply(initial: number) {
     switch (this.applyMethod) {

@@ -1,8 +1,6 @@
 import { Entity } from "@esengine/ecs-framework";
 import type { SettablePathGoal } from "../PathGoal.js";
-import {
-  TransformComponent,
-} from "../../simulation/components.js";
+import { TransformComponent } from "../../simulation/components.js";
 import { TILE_HEIGHT, TILE_WIDTH } from "../../world/MapGeometry.js";
 
 // ---------------------------------------------------------
@@ -31,7 +29,8 @@ export class GotoGoal implements SettablePathGoal {
     if (!monster) return null;
     if (!this.currentTarget) {
       this.currentTarget = {
-        x: this.x, y: this.y
+        x: this.x,
+        y: this.y,
       };
     }
     return this.currentTarget;

@@ -1,34 +1,37 @@
 import { Modifier } from "../attributes/Modifier.js";
 import { AttributeComponent } from "../components.js";
+import { BaseEffect } from "./BaseEffect.js";
 import type { IStatusEffect } from "./IStatusEffect.js";
 
-export class SlownessEffect implements IStatusEffect {
-  constructor(
-    public potency: number,
-    public duration: number,
-  ) {}
-  public name = "Slowness";
+export class SlownessEffect extends BaseEffect implements IStatusEffect {
+  public override name: string = "Slowness";
+  private effectiveName: string = "";
 
-  inflict(attrs: AttributeComponent, potency: number) {
+  override inflict(
+    attrs: AttributeComponent,
+    potency: number,
+    label: string = "",
+  ) {
     const speed = attrs.attributes.get("speed");
     if (speed) {
       // Negative potency slows down
-      speed.modifiers.set(this.name, new Modifier(-potency));
+      this.effectiveName = speed.addModifier(
+        this.name + this.label + label,
+        new Modifier(-potency),
+      );
       speed.recalculate();
     }
   }
 
-  tick(attrs: AttributeComponent, dt: number) {
-    if (!attrs)
-      // filler code
-      return;
+  override tick(attrs: AttributeComponent, dt: number) {
+    if (!attrs) return;
     this.duration -= dt;
   }
 
-  expire(attrs: AttributeComponent) {
+  override expire(attrs: AttributeComponent) {
     const speed = attrs.attributes.get("speed");
     if (speed) {
-      speed.modifiers.delete(this.name);
+      speed.modifiers.delete(this.effectiveName ?? this.name + this.label);
       speed.recalculate();
     }
   }

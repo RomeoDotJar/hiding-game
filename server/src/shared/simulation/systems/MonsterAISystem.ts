@@ -12,6 +12,7 @@ import {
 } from "../components.js";
 import { IEntitySystem } from "./IEntitySystem.js";
 import { PRNG } from "../../PRNG.js";
+import { IS_CLIENT } from "../../../constants.js";
 
 export class MonsterAISystem extends EntitySystem implements IEntitySystem {
   public dt: number = 0;
@@ -58,7 +59,7 @@ export class MonsterAISystem extends EntitySystem implements IEntitySystem {
       if (ai.state === "CAUTIOUS" && ai.awareness >= 1.0) ai.state = "CHASE";
       if (ai.state === "CHASE" && ai.awareness <= 0.0) ai.state = "PATROL";
 
-      const isClient = false;
+      const isClient = IS_CLIENT;
       if (isClient) {
         continue;
       }

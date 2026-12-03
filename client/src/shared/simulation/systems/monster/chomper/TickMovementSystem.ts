@@ -5,6 +5,7 @@ import {
   PathfindingComponent,
   SightComponent,
   TransformComponent,
+  VelocityComponent,
 } from "../../../components.js";
 import {
   TickMovementComponent,
@@ -43,6 +44,21 @@ export class TickMovementSystem extends EntitySystem implements IEntitySystem {
       if (dash && dash.state !== "READY") continue; // Don't tick while dashing
 
       tick.timer -= this.dt;
+
+      const vel = monster.getComponent(VelocityComponent);
+      if (vel) {
+        if (vel.vx > 0) {
+          vel.vx = Math.max(0, vel.vx - this.dt * 100);
+        } else if (vel.vx < 0) {
+          vel.vx = Math.min(0, vel.vx + this.dt * 100);
+        }
+
+        if (vel.vy > 0) {
+          vel.vy = Math.max(0, vel.vy - this.dt * 100);
+        } else if (vel.vx < 0) {
+          vel.vy = Math.min(0, vel.vy + this.dt * 100);
+        }
+      }
 
       if (tick.timer <= 0) {
         tick.timer = 1 / tick.tickRate; // Reset timer

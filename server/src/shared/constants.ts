@@ -1,5 +1,5 @@
-export const GAME_VERSION = "v0.11";
-export const TICK_RATE = 60;
+export const GAME_VERSION = "v0.12";
+export const TICK_RATE = 40;
 
 export const PROXY_URL =
   "https://server-proxy.romeodotjar-hiding-game.workers.dev";
